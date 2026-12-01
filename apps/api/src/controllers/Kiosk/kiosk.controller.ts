@@ -104,6 +104,7 @@ export const getKiosks = asyncHandler(
 
     const hasExplicitOrg = typeof req.query.organizationId === "string" && req.query.organizationId.trim() !== "";
     const requestedOrgId = hasExplicitOrg ? req.query.organizationId as string : currentOrgId;
+    const location = typeof req.query.location === "string" ? req.query.location.trim() : "";
 
     // Own organization plus the network below it, resolved in one place. Reading
     // `parentOrgId` alone here is what hid Partner and Distributor machines: an org linked
@@ -137,6 +138,13 @@ export const getKiosks = asyncHandler(
               ],
             }
           : { currentOrgId: currentOrgId };
+
+    if (location) {
+      where.location = {
+        contains: location,
+        mode: "insensitive",
+      };
+    }
 
     const kiosks = await prisma.kiosk.findMany({
       where,

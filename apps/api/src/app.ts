@@ -31,6 +31,8 @@ import ipRevenueRoutes from './IP/routes/ipRevenue.routes';
 import ipSettlementRoutes from './IP/routes/ipSettlement.routes';
 import { writeAuditLog } from './services/audit-log.service';
 import { env } from "./config/env";
+import swaggerUi from "swagger-ui-express";
+import { swaggerSpec } from "./config/swagger";
 
 // Cross-origin access matters when the browser calls this API directly (another
 // port, a LAN address, a separate frontend host) instead of going through the
@@ -122,12 +124,53 @@ app.use('/api/devices', deviceRoutes);
 app.use('/api/v1/devices', deviceRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/audit-logs', auditRoutes);
+if (env.NODE_ENV !== "production") {
+  app.get("/api-docs.json", (_req: Request, res: Response) => {
+    return res.json(swaggerSpec);
+  });
+  app.use(
+    "/api-docs",
+    (_req: Request, res: Response, next) => {
+      res.removeHeader("Content-Security-Policy");
+      next();
+    },
+    swaggerUi.serve,
+    swaggerUi.setup(swaggerSpec, {
+      swaggerOptions: {
+        withCredentials: true,
+      },
+    }),
+  );
+}
+
 //Health Endpoints
+/**
+ * @openapi
+ * /health:
+ *   get:
+ *     summary: API health check
+ *     tags: [Health]
+ *     responses:
+ *       200:
+ *         description: API server is running
+ */
 app.get("/health",(req:Request,res:Response)=>
 {
     return res.status(200).json(new ApiResponse(200, "OK"));
 })
 
+/**
+ * @openapi
+ * /health/db:
+ *   get:
+ *     summary: Database connectivity check
+ *     tags: [Health]
+ *     responses:
+ *       200:
+ *         description: PostgreSQL database is connected
+ *       503:
+ *         description: Database disconnected
+ */
 app.get("/health/db",async(req:Request,res:Response)=>
 {
     try{

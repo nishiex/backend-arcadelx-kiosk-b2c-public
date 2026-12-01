@@ -37,6 +37,8 @@
     "node-mailjet": "^6.0.11",
     "pdfkit": "^0.20.2",
     "pg": "^8.23.0",
+    "swagger-jsdoc": "^6.3.0",
+    "swagger-ui-express": "^5.0.1",
     "tsx": "^4.23.13",
     "zod": "^4.5.4"
   },
