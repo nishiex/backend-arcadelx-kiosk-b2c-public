@@ -14,11 +14,6 @@ export const DeliverOrderSchema = z.object({
     .trim()
     .min(3, "Enter the delivery location")
     .max(200, "Delivery location must be 200 characters or fewer"),
-  pincode: z
-    .number()
-    .int("Pincode must be a whole number")
-    .min(100000, "Invalid pincode")
-    .max(999999, "Invalid pincode"),
 });
 
 // For REQUEST orders the immediate supplier is resolved server-side and the

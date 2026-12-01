@@ -51,14 +51,13 @@ async function handleRes<T>(res: Response): Promise<T> {
 export async function deliverOrderWithLocation(
   orderId: string,
   location: string,
-  pincode: number,
 ): Promise<KioskOrder> {
   const res = await apiFetch(
     `/api/orders/${encodeURIComponent(orderId)}/deliver`,
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ location, pincode }),
+      body: JSON.stringify({ location }),
     }
   )
   return (await handleRes<{ order: KioskOrder }>(res)).order
