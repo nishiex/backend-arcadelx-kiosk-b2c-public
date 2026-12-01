@@ -1,5 +1,6 @@
 import swaggerJsdoc from "swagger-jsdoc";
 import { env } from "./env";
+import { buildDocumentedPaths } from "./openapi-routes";
 
 const swaggerOptions: swaggerJsdoc.Options = {
   definition: {
@@ -13,8 +14,10 @@ const swaggerOptions: swaggerJsdoc.Options = {
     },
     servers: [
       {
-        url: `http://${env.HOST}:${env.PORT}`,
-        description: "Local API server",
+        // Relative URL keeps Swagger on the exact origin used to open the UI
+        // (localhost vs 127.0.0.1), which is required for browser cookie reuse.
+        url: "/",
+        description: "Current API origin",
       },
     ],
     components: {
@@ -25,6 +28,12 @@ const swaggerOptions: swaggerJsdoc.Options = {
           name: "access_token",
           description: "HTTP-only JWT cookie set by POST /api/auth/login",
         },
+        refreshCookie: {
+          type: "apiKey",
+          in: "cookie",
+          name: "refresh_token",
+          description: "HTTP-only refresh cookie scoped to /api/auth/refresh",
+        },
         internalApiKey: {
           type: "apiKey",
           in: "header",
@@ -33,6 +42,13 @@ const swaggerOptions: swaggerJsdoc.Options = {
         },
       },
     },
+    tags: [
+      "Health", "Auth", "Members", "Network", "Agreements", "Kiosks", "Workflows",
+      "Analytics", "Notifications", "Geo", "Internal APIs", "Orders", "Revenue",
+      "IP Parties", "IP Games", "IP Revenue", "IP Settlements", "Admin Gateways",
+      "Ads", "Banner Ads", "Devices", "Reports", "Audit Logs",
+    ].map((name) => ({ name })),
+    paths: buildDocumentedPaths(),
   },
   apis: [
     "./src/app.ts",
