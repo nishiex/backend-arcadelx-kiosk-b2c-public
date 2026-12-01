@@ -349,7 +349,6 @@ export default function KiosksScreen() {
                   <th className="px-4 py-3 font-medium">Pairing</th>
                   <th className="px-4 py-3 font-medium">Status</th>
                   <th className="min-w-40 px-4 py-3 font-medium">Assigned To</th>
-                  <th className="px-4 py-3 font-medium">Assigned</th>
                   <th className="min-w-56 px-4 py-3 font-medium">Location</th>
                   <th className="px-4 py-3 text-right font-medium">Actions</th>
                 </tr>
