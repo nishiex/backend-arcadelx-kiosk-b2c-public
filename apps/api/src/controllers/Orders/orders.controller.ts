@@ -609,7 +609,7 @@ export const deliverOrder = asyncHandler(async (req, res) => {
   if (typeof id !== "string") throw new ApiError(400, "Invalid order ID");
   // Parsed before the transaction opens: a missing location must fail without touching
   // stock, so the order keeps its DISPATCHED state and nothing is transferred.
-  const { location } = DeliverOrderSchema.parse(req.body);
+  const { location, pincode } = DeliverOrderSchema.parse(req.body);
   const order = await prisma.$transaction(async (tx) => {
     const current = await lockedOrder(tx, id, req.membership!.organizationId);
     if (current.status !== "DISPATCHED")
@@ -653,6 +653,7 @@ export const deliverOrder = asyncHandler(async (req, res) => {
         // location is recorded, so the validated value is written onto every kiosk in
         // the same transaction that transfers ownership.
         location,
+        pincode,
         reservedOrderId: null,
       },
     });

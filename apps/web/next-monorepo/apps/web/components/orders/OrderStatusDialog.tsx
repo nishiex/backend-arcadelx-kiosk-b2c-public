@@ -60,7 +60,7 @@ const DISPATCH: Step = {
 const DELIVER: Step = {
   // A required location is collected in the confirmation, so this step cannot run from
   // the plain mutation callback: the dialog passes the entered value through.
-  run: (orderId: string) => deliverOrderWithLocation(orderId, ""),
+  run: (orderId: string) => deliverOrderWithLocation(orderId, "", 0),
   button: "Mark delivered",
   title: "Mark as delivered?",
   description: "Transfers ownership of the dispatched machines to the receiving organization.",
@@ -104,13 +104,14 @@ export default function OrderStatusDialog({
   const [open, setOpen] = React.useState(false)
   // Delivery-only: the site the kiosks are installed at. Required by the API.
   const [location, setLocation] = React.useState("")
+  const [pincode, setPincode] = React.useState("")
   const queryClient = useQueryClient()
   const mutation = useMutation({
     // When a location is required it is sent with the call; otherwise the step's own
     // run() is used unchanged so no other lifecycle step is affected.
     mutationFn: () =>
       selected!.requireLocation
-        ? deliverOrderWithLocation(order.id, location.trim())
+        ? deliverOrderWithLocation(order.id, location.trim(), Number(pincode))
         : selected!.run(order.id),
     onSuccess: async updated => {
       toast.success(`${active.button} completed`)
@@ -118,6 +119,7 @@ export default function OrderStatusDialog({
       setOpen(false)
       setSelected(null)
       setLocation("")
+      setPincode("")
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["orders"] }),
         queryClient.invalidateQueries({ queryKey: ["kiosks"] }),
@@ -143,6 +145,7 @@ export default function OrderStatusDialog({
         if (!value) {
           setSelected(null)
           setLocation("")
+          setPincode("")
         }
         setOpen(value)
       }}
@@ -189,6 +192,22 @@ export default function OrderStatusDialog({
                 Recorded on each kiosk as its installed site. The machines are not
                 transferred until this is saved.
               </p>
+              <label htmlFor={`delivery-pincode-${order.id}`} className="mb-1.5 mt-3 block text-sm font-medium">
+                Delivery pincode <span className="text-destructive">*</span>
+              </label>
+              <input
+                id={`delivery-pincode-${order.id}`}
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring/40"
+                placeholder="e.g. 400092"
+                required
+                inputMode="numeric"
+                pattern="[0-9]{6}"
+                minLength={6}
+                maxLength={6}
+                disabled={mutation.isPending}
+                value={pincode}
+                onChange={event => setPincode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              />
             </div>
           )}
           <Dialog.Close
@@ -207,7 +226,7 @@ export default function OrderStatusDialog({
             </Dialog.Close>
             <button
               type="button"
-              disabled={mutation.isPending || disabled || (active.requireLocation === true && location.trim().length < 3)}
+              disabled={mutation.isPending || disabled || (active.requireLocation === true && (location.trim().length < 3 || pincode.length !== 6))}
               onClick={() => mutation.mutate()}
               className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
             >

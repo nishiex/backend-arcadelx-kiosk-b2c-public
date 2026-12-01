@@ -16,6 +16,7 @@ const kioskDisplaySelect = {
   externalDeviceId: true,
   status: true,
   location: true,
+  pincode: true,
   currentOrgId: true,
   currentOrg: { select: { id: true, name: true, type: true, parentOrg: { select: { id: true, name: true, type: true } } } },
   assignments: {

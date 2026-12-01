@@ -296,6 +296,7 @@ model Kiosk {
   model            String
   status           KioskStatus @default(AVAILABLE)
   location         String?
+  pincode          Int?
   externalDeviceId String?     @unique // Mothership's UUID (The Link)
 
   currentOrgId    String?
