@@ -551,7 +551,7 @@ export const calculatePendingTransactionSplits = async (
   try {
     // Preload SystemSettings once for the run
     const settings = await prisma.systemSettings.findUnique({ where: { id: 'default' } });
-    const gstRate = settings ? Number(settings.gstPercentage) / 100 : 0;
+    const gstRate = settings ? Number(settings.gstPercentage) / 100 : 0.18;
     const pgRate = settings ? Number(settings.pgFeePercentage) / 100 : 0.025;
 
     // Preload IP Profiles

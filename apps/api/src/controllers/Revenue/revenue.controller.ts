@@ -443,7 +443,7 @@ export const getRevenueSplits = asyncHandler(async (req, res) => {
   };
   res.json(new ApiResponse(200, result, 'Agreement-aware revenue splits fetched successfully'));
 });
-const defaults = { id: 'default', gstPercentage: 0, pgFeePercentage: 2.5, tdsPercentage: 2 };
+const defaults = { id: 'default', gstPercentage: 18, pgFeePercentage: 2.5, tdsPercentage: 2 };
 /**
  * Revenue trend for the dashboard chart.
  *
@@ -497,11 +497,19 @@ export const getSystemSettings = asyncHandler(async (_req, res) => {
 });
 export const updateSystemSettings = asyncHandler(async (req, res) => {
   const input = SettingsSchema.parse(req.body);
-  const settings = await prisma.$transaction(async tx => {
-    await tx.$queryRawUnsafe('SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext($1))', 'revenue-system-settings');
-    const current = await tx.systemSettings.findUnique({ where: { id: 'default' } });
-    const rates = { gstPercentage: 0, pgFeePercentage: input.pgFeePercentage ?? Number(current?.pgFeePercentage ?? 2.5), tdsPercentage: input.tdsPercentage ?? Number(current?.tdsPercentage ?? 2) };
-    return tx.systemSettings.upsert({ where: { id: 'default' }, update: rates, create: { id: 'default', ...rates } });
+  const settings = await prisma.systemSettings.upsert({
+    where: { id: 'default' },
+    update: {
+      ...(input.gstPercentage === undefined ? {} : { gstPercentage: input.gstPercentage }),
+      ...(input.pgFeePercentage === undefined ? {} : { pgFeePercentage: input.pgFeePercentage }),
+      ...(input.tdsPercentage === undefined ? {} : { tdsPercentage: input.tdsPercentage }),
+    },
+    create: {
+      id: 'default',
+      gstPercentage: input.gstPercentage ?? 18,
+      pgFeePercentage: input.pgFeePercentage ?? 2.5,
+      tdsPercentage: input.tdsPercentage ?? 2,
+    },
   });
   res.json(new ApiResponse(200, { settings }, 'System financial settings updated successfully'));
 });

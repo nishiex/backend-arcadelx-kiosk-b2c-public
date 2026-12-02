@@ -46,6 +46,7 @@ function istDateKey(value: string) {
   return `${part("year")}-${part("month")}-${part("day")}`
 }
 const rateFields = [
+  ["gstPercentage", "GST (%)"],
   ["pgFeePercentage", "Payment gateway fee (%)"],
   ["tdsPercentage", "TDS (%)"],
 ] as const
@@ -316,10 +317,11 @@ export default function RevenueScreen() {
   const periodMetrics = (["today", "thisMonth", "totalRevenue"] as const).map((key) => {
     const gross = rows.reduce((sum, row) => sum + Math.round(row[key] * 100), 0) / 100
     if (!rates.data) return { gross, estimatedNet: null, deductions: null }
+    const gst = Math.round(gross * rates.data.gstPercentage) / 100
     const gateway = Math.round(gross * rates.data.pgFeePercentage) / 100
-    const beforeTds = gross - gateway
+    const beforeTds = gross - gst - gateway
     const tds = Math.round(beforeTds * rates.data.tdsPercentage) / 100
-    return { gross, estimatedNet: beforeTds - tds, deductions: gateway + tds }
+    return { gross, estimatedNet: beforeTds - tds, deductions: gst + gateway + tds }
   })
   const periodRows = selectedPeriod
     ? rows.filter((row) => row[selectedPeriod] > 0)
@@ -410,7 +412,7 @@ export default function RevenueScreen() {
               )
             })}
           </div>
-          {rates.isSuccess && <p className="-mt-3 text-xs text-muted-foreground">Estimate applies gateway fees to gross, then estimates TDS on the remaining amount. GST is not charged. Actual TDS and payouts vary by distributor/partner agreements; finalized statements are authoritative.</p>}
+          {rates.isSuccess && <p className="-mt-3 text-xs text-muted-foreground">Estimate applies GST and gateway fees to gross, then estimates TDS on the remaining amount. Actual TDS and payouts vary by distributor/partner agreements; finalized statements are authoritative.</p>}
           <RevenueTrendChart />
           <RevenueSplitPanel data={revenueSplits.data} isLoading={revenueSplits.isLoading} isError={revenueSplits.isError} onRetry={() => void revenueSplits.refetch()} from={splitFrom} to={splitTo} onFromChange={(value) => { setSplitFrom(value); setMachinePage(1) }} onToChange={(value) => { setSplitTo(value); setMachinePage(1) }} onClearRange={() => { setSplitFrom(""); setSplitTo(""); setMachinePage(1) }} />
           <Panel title="Machine revenue" subtitle={`${filtered.length} ${selectedPeriod ? `${selectedPeriod === "today" ? "today" : selectedPeriod === "thisMonth" ? "this-month" : "all-time"} revenue machines` : "machines"} · gross recognized revenue by assignment window`}>

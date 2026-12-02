@@ -52,6 +52,19 @@ export const errorHandler = (
         .status(404)
         .json({ success: false, message: "Record not found", errors: null });
   }
+  // Connection and initialization failures are operational outages, not request
+  // failures. Reporting these as 503 lets the client distinguish them from a
+  // bad password (401) and avoids the misleading generic 500 shown at login.
+  if (
+    err instanceof Prisma.PrismaClientInitializationError ||
+    err instanceof Prisma.PrismaClientRustPanicError
+  ) {
+    return res.status(503).json({
+      success: false,
+      message: "Database service is temporarily unavailable. Please try again shortly.",
+      errors: null,
+    });
+  }
   if (err instanceof ApiError) {
     return res.status(err.statusCode).json({
       success: err.success,
