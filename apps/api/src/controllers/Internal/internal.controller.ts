@@ -44,8 +44,14 @@ export const pairKioskDevice = asyncHandler(async (req: Request, res: Response) 
     return res.status(200).json(new ApiResponse(200, { kiosk }, 'Device already paired successfully'));
   }
 
+  // Device sync may have discovered this row before Mothership supplied its
+  // hardware UUID. In that case it uses the machine code as a provisional
+  // externalDeviceId. Replacing that self-link with the real hardware ID is
+  // the completion of pairing, not a conflicting second pairing.
+  const hasProvisionalSelfLink = kiosk.externalDeviceId === machineCode;
+
   // If the machine code is already paired to a DIFFERENT hardware device
-  if (kiosk.externalDeviceId && kiosk.externalDeviceId !== externalDeviceId) {
+  if (kiosk.externalDeviceId && kiosk.externalDeviceId !== externalDeviceId && !hasProvisionalSelfLink) {
     throw new ApiError(409, `Machine code ${machineCode} is already paired to a different hardware device`);
   }
 

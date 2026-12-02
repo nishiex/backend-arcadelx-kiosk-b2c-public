@@ -11,5 +11,8 @@ export const UpdateKioskStatusSchema = z.object({
 });
 
 export const PairDeviceSchema = z.object({
-  externalDeviceId: z.string().length(36).uuid()
+  // Mothership may identify hardware with a UUID, an ADLX machine code, or
+  // another stable device identifier. The database stores this as text and
+  // the device-sync flow already accepts the same identifier shapes.
+  externalDeviceId: z.string().trim().min(1).max(120)
 });
