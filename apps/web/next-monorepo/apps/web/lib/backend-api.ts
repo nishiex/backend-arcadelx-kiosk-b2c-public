@@ -680,6 +680,8 @@ export type RevenueSplitPeriod = "today" | "thisMonth" | "totalRevenue";
 export type RevenueSplitRow = {
   machineCode: string;
   location: string;
+  gst: number;
+  pgFee: number;
   gross: number;
   net: number;
   companyShare: number;
@@ -690,17 +692,41 @@ export type RevenueSplitRow = {
   finalPayout: number;
   transactions: number;
 };
+export type RevenueSplitAgreement = Omit<RevenueSplitRow, "machineCode" | "location"> & {
+  agreementId: string | null;
+  label: string;
+  parentOrgName: string | null;
+  childOrgName: string | null;
+  parentSharePct: number | null;
+  childSharePct: number | null;
+  status: string | null;
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+  kiosks: RevenueSplitRow[];
+};
 export type RevenueSplits = {
   period: RevenueSplitPeriod;
   organizationType: "COMPANY" | "DISTRIBUTOR" | "PARTNER";
   tdsPercentage: number;
   unresolvedCount: number;
+  range: { from: string | null; to: string | null };
+  reconciliation: {
+    ledgerGross: number;
+    allocatedGross: number;
+    unallocatedGross: number;
+    difference: number;
+  };
+  parties: Array<{ organizationId: string; name: string; type: string; share: number }>;
   totals: Omit<RevenueSplitRow, "machineCode" | "location" | "transactions">;
+  agreements: RevenueSplitAgreement[];
   rows: RevenueSplitRow[];
 };
 
-export async function fetchRevenueSplits(period: RevenueSplitPeriod): Promise<RevenueSplits> {
-  const res = await apiFetch(`/api/revenue/splits?period=${period}`, { credentials: "include", cache: "no-store" });
+export async function fetchRevenueSplits(period: RevenueSplitPeriod, from?: string, to?: string): Promise<RevenueSplits> {
+  const query = new URLSearchParams({ period });
+  if (from) query.set("from", from);
+  if (to) query.set("to", to);
+  const res = await apiFetch(`/api/revenue/splits?${query.toString()}`, { credentials: "include", cache: "no-store" });
   return handleRes<RevenueSplits>(res);
 }
 

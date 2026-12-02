@@ -7,10 +7,11 @@ import { MothershipPaymentsQuerySchema, SettingsSchema, RevenueSeriesQuerySchema
 import { indiaCalendar, revenueMonth } from '../../services/Revenue/revenue-period';
 import { RANGE_CONFIG, bucketKey, bucketLabel, rangeBuckets, rangeFilterStart, sqlBucket } from '../../services/Revenue/revenue-series';
 import { getMothershipPayments, syncRevenueData } from '../../services/Revenue/revenueTransaction.services';
+import { calculatePendingTransactionSplits } from '../../services/Revenue/transactionSplit.service';
 import { syncDevices } from '../../services/Revenue/deviceSync.service';
 import { mothershipPaymentsCsv, mothershipPaymentsPdf, type MothershipPaymentExportRow } from '../../services/Revenue/mothership-payment-export';
 
-let revenueSyncInFlight: Promise<{ devices: Awaited<ReturnType<typeof syncDevices>> | null; transactions: Awaited<ReturnType<typeof syncRevenueData>> }> | null = null;
+let revenueSyncInFlight: Promise<{ devices: Awaited<ReturnType<typeof syncDevices>> | null; transactions: Awaited<ReturnType<typeof syncRevenueData>>; splits: Awaited<ReturnType<typeof calculatePendingTransactionSplits>> }> | null = null;
 
 async function enrichPaymentExportRows(payments: Awaited<ReturnType<typeof getMothershipPayments>>['payments']): Promise<MothershipPaymentExportRow[]> {
   const identifiers = [...new Set(payments.map((payment) => payment.device_id).filter(Boolean))];
@@ -70,7 +71,13 @@ export const syncMothershipPayments = asyncHandler(async (_req, res) => {
   if (!revenueSyncInFlight) {
     revenueSyncInFlight = (async () => {
       const devices = await syncDevices();
-      return { devices, transactions: await syncRevenueData() };
+      const transactions = await syncRevenueData();
+      // Stage B of the nightly `sync-transactions` job, which this on-demand route
+      // used to skip. Importing payments without splitting them leaves
+      // TransactionSplit empty, so every agreement/share figure reads zero while
+      // machine-wise revenue (which reads Transaction directly) is non-zero.
+      const splits = await calculatePendingTransactionSplits();
+      return { devices, transactions, splits };
     })().finally(() => {
       revenueSyncInFlight = null;
     });
@@ -114,94 +121,325 @@ export const getMachineWiseRevenue = asyncHandler(async (req, res) => {
   res.json(new ApiResponse(200, { kiosks: [...rows.values()] }, 'Machine-wise revenue fetched successfully'));
 });
 
-/** Agreement-aware revenue shares for the authenticated organization's scope. */
+type RevenueSplitMoney = {
+  gross: Prisma.Decimal;
+  gst: Prisma.Decimal;
+  pgFee: Prisma.Decimal;
+  net: Prisma.Decimal;
+  companyShare: Prisma.Decimal;
+  distributorShare: Prisma.Decimal;
+  partnerShare: Prisma.Decimal;
+  yourShare: Prisma.Decimal;
+  tds: Prisma.Decimal;
+  finalPayout: Prisma.Decimal;
+};
+
+const emptySplitMoney = (): RevenueSplitMoney => ({
+  gross: new Prisma.Decimal(0),
+  gst: new Prisma.Decimal(0),
+  pgFee: new Prisma.Decimal(0),
+  net: new Prisma.Decimal(0),
+  companyShare: new Prisma.Decimal(0),
+  distributorShare: new Prisma.Decimal(0),
+  partnerShare: new Prisma.Decimal(0),
+  yourShare: new Prisma.Decimal(0),
+  tds: new Prisma.Decimal(0),
+  finalPayout: new Prisma.Decimal(0),
+});
+
+const SPLIT_MONEY_KEYS = ['gross', 'gst', 'pgFee', 'net', 'companyShare', 'distributorShare', 'partnerShare', 'yourShare', 'tds', 'finalPayout'] as const;
+const splitMoneyNumbers = (value: RevenueSplitMoney) =>
+  Object.fromEntries(SPLIT_MONEY_KEYS.map((key) => [key, value[key].toDecimalPlaces(2).toNumber()])) as Record<(typeof SPLIT_MONEY_KEYS)[number], number>;
+
+type RevenueSplitKioskRow = RevenueSplitMoney & { machineCode: string; location: string; transactions: number };
+
+/**
+ * Agreement-aware revenue shares for the authenticated organization's scope.
+ *
+ * Every resolved split is counted exactly once and filed under the agreement that
+ * actually governed the kiosk at the transaction instant (the leaf agreement on
+ * the split row). Splits that could not be resolved are reported separately instead of
+ * being silently dropped, so allocated + unallocated always equals the split ledger.
+ */
 export const getRevenueSplits = asyncHandler(async (req, res) => {
   const period = typeof req.query.period === 'string' ? req.query.period : 'totalRevenue';
   if (!['today', 'thisMonth', 'totalRevenue'].includes(period)) {
     throw new ApiError(400, 'Invalid revenue split period');
   }
 
+  // Optional IST calendar range. TransactionSplit.businessDate is a @db.Date, so the
+  // bounds are UTC midnights of the calendar days, not IST instants.
+  const parseDay = (value: unknown, field: string): Date | null => {
+    if (value === undefined || value === null || value === '') return null;
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      throw new ApiError(400, `${field} must be an ISO date (YYYY-MM-DD)`);
+    }
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+      throw new ApiError(400, `${field} is not a valid calendar date`);
+    }
+    return parsed;
+  };
+  const from = parseDay(req.query.from, 'from');
+  const to = parseDay(req.query.to, 'to');
+  if (from && to && from.getTime() > to.getTime()) {
+    throw new ApiError(400, 'from must be on or before to');
+  }
+
   const orgId = req.membership!.organizationId;
   const orgType = req.membership!.type;
-  let organizationIds = [orgId];
-  if (orgType === 'COMPANY') {
-    organizationIds = [];
-  } else if (orgType === 'DISTRIBUTOR') {
-    const children = await prisma.agreement.findMany({
-      where: { parentOrgId: orgId, status: { in: ['ACTIVE', 'TERMINATED'] } },
-      select: { childOrgId: true },
-    });
-    organizationIds.push(...children.map((agreement) => agreement.childOrgId));
-  }
+  const networkAgreements = orgType === 'COMPANY'
+    ? []
+    : await prisma.agreement.findMany({
+        where: orgType === 'DISTRIBUTOR'
+          ? {
+              status: { in: ['ACTIVE', 'TERMINATED'] },
+              OR: [{ parentOrgId: orgId }, { childOrgId: orgId }],
+            }
+          : { childOrgId: orgId, status: { in: ['ACTIVE', 'TERMINATED'] } },
+        select: { id: true },
+      });
+  const networkAgreementIds = networkAgreements.map((agreement) => agreement.id);
 
-  const assignmentWhere = organizationIds.length
-    ? { organizationId: { in: organizationIds } }
-    : {};
-  const assignments = await prisma.kioskAssignment.findMany({
-    where: assignmentWhere,
-    select: { id: true, kiosk: { select: { machineCode: true, location: true } } },
-  });
-  const assignmentIds = assignments.map((assignment) => assignment.id);
-  const assignmentById = new Map(assignments.map((assignment) => [assignment.id, assignment]));
+  // Scope by the agreement that governs each split instead of every assignment the
+  // organization ever had: a partner that moved between distributors otherwise
+  // appeared in both distributors' books.
+  const scopeWhere: Prisma.TransactionSplitWhereInput = orgType === 'COMPANY'
+    ? {}
+    : orgType === 'DISTRIBUTOR'
+      ? {
+          OR: [
+            { kioskAssignment: { is: { organizationId: orgId } } },
+            { distributorAgreementId: { in: networkAgreementIds } },
+            { partnerAgreementId: { in: networkAgreementIds } },
+          ],
+        }
+      : {
+          OR: [
+            { kioskAssignment: { is: { organizationId: orgId } } },
+            { partnerAgreementId: { in: networkAgreementIds } },
+          ],
+        };
 
   const now = new Date();
-  let dateWhere = {};
-  if (period === 'today') {
+  let dateWhere: Prisma.TransactionSplitWhereInput = {};
+  let rangeStart: Date | null = from;
+  let rangeEndExclusive: Date | null = to ? new Date(to.getTime() + 86_400_000) : null;
+  if (from || to) {
+    dateWhere = {
+      businessDate: {
+        ...(from ? { gte: from } : {}),
+        ...(rangeEndExclusive ? { lt: rangeEndExclusive } : {}),
+      },
+    };
+  } else if (period === 'today') {
     const calendar = indiaCalendar(now);
-    const start = new Date(Date.UTC(calendar.year, calendar.month - 1, calendar.day) - 330 * 60000);
-    dateWhere = { businessDate: { gte: start, lt: new Date(start.getTime() + 24 * 60 * 60 * 1000) } };
+    rangeStart = new Date(Date.UTC(calendar.year, calendar.month - 1, calendar.day));
+    rangeEndExclusive = new Date(rangeStart.getTime() + 86_400_000);
+    dateWhere = { businessDate: { gte: rangeStart, lt: rangeEndExclusive } };
   } else if (period === 'thisMonth') {
     const calendar = indiaCalendar(now);
-    const month = revenueMonth(calendar.month, calendar.year);
-    dateWhere = { businessDate: { gte: month.start, lt: month.end } };
+    rangeStart = new Date(Date.UTC(calendar.year, calendar.month - 1, 1));
+    rangeEndExclusive = new Date(Date.UTC(calendar.year, calendar.month, 1));
+    dateWhere = { businessDate: { gte: rangeStart, lt: rangeEndExclusive } };
   }
 
-  const [splits, unresolvedCount, settings] = assignmentIds.length
-    ? await Promise.all([
-        prisma.transactionSplit.findMany({ where: { status: 'RESOLVED', kioskAssignmentId: { in: assignmentIds }, ...dateWhere }, select: { grossAmount: true, gstAmount: true, pgFeeAmount: true, netAmount: true, companyShare: true, distributorShare: true, partnerShare: true, companyRetainedShare: true, kioskAssignmentId: true } }),
-        prisma.transactionSplit.count({ where: { status: { in: ['PENDING', 'UNRESOLVED'] }, kioskAssignmentId: { in: assignmentIds }, ...dateWhere } }),
-        prisma.systemSettings.findUnique({ where: { id: 'default' }, select: { tdsPercentage: true } }),
-      ])
-    : [[], 0, await prisma.systemSettings.findUnique({ where: { id: 'default' }, select: { tdsPercentage: true } })] as const;
+  const splits = await prisma.transactionSplit.findMany({
+    where: { ...scopeWhere, ...dateWhere },
+    select: {
+      status: true,
+      grossAmount: true,
+      gstAmount: true,
+      pgFeeAmount: true,
+      netAmount: true,
+      companyShare: true,
+      distributorShare: true,
+      partnerShare: true,
+      companyRetainedShare: true,
+      distributorAgreementId: true,
+      partnerAgreementId: true,
+      transaction: { select: { kiosk: { select: { machineCode: true, location: true } } } },
+      kioskAssignment: {
+        select: {
+          organization: { select: { id: true, name: true, type: true } },
+          kiosk: { select: { machineCode: true, location: true } },
+        },
+      },
+    },
+  });
 
+  const referencedAgreementIds = [...new Set(
+    splits.flatMap((split) => [split.distributorAgreementId, split.partnerAgreementId]).filter((id): id is string => Boolean(id)),
+  )];
+  const agreementRows = referencedAgreementIds.length
+    ? await prisma.agreement.findMany({
+        where: { id: { in: referencedAgreementIds } },
+        select: {
+          id: true,
+          parentSharePct: true,
+          childSharePct: true,
+          status: true,
+          effectiveFrom: true,
+          effectiveTo: true,
+          parentOrg: { select: { id: true, name: true, type: true } },
+          childOrg: { select: { id: true, name: true, type: true } },
+        },
+      })
+    : [];
+  const agreementById = new Map(agreementRows.map((agreement) => [agreement.id, agreement]));
+
+  const settings = await prisma.systemSettings.findUnique({ where: { id: 'default' }, select: { tdsPercentage: true } });
   const tdsRate = Number(settings?.tdsPercentage ?? 2) / 100;
-  const zero = () => new Prisma.Decimal(0);
-  const totals = { gross: zero(), gst: zero(), pgFee: zero(), net: zero(), companyShare: zero(), distributorShare: zero(), partnerShare: zero(), yourShare: zero(), tds: zero(), finalPayout: zero() };
-  const rowMap = new Map<string, { machineCode: string; location: string; gross: Prisma.Decimal; net: Prisma.Decimal; companyShare: Prisma.Decimal; distributorShare: Prisma.Decimal; partnerShare: Prisma.Decimal; yourShare: Prisma.Decimal; tds: Prisma.Decimal; finalPayout: Prisma.Decimal; transactions: number }>();
-  const add = (target: Prisma.Decimal, value: unknown) => target.plus(value == null ? 0 : Number(value));
+  const decimal = (value: unknown) => new Prisma.Decimal(value == null ? 0 : String(value));
 
-  for (const split of splits) {
-    const assignment = assignmentById.get(split.kioskAssignmentId!);
-    if (!assignment) continue;
+  const applySplit = (target: RevenueSplitMoney & { transactions: number }, split: (typeof splits)[number]) => {
     const companyShare = split.companyRetainedShare ?? split.companyShare ?? 0;
     const distributorShare = split.distributorShare ?? 0;
     const partnerShare = split.partnerShare ?? 0;
     const yourShare = orgType === 'COMPANY' ? companyShare : orgType === 'DISTRIBUTOR' ? distributorShare : partnerShare;
-    const tds = orgType === 'COMPANY' ? 0 : Number(yourShare) * tdsRate;
-    totals.gross = add(totals.gross, split.grossAmount);
-    totals.gst = add(totals.gst, split.gstAmount);
-    totals.pgFee = add(totals.pgFee, split.pgFeeAmount);
-    totals.net = add(totals.net, split.netAmount);
-    totals.companyShare = add(totals.companyShare, split.companyShare);
-    totals.distributorShare = add(totals.distributorShare, distributorShare);
-    totals.partnerShare = add(totals.partnerShare, partnerShare);
-    totals.yourShare = add(totals.yourShare, yourShare);
-    totals.tds = add(totals.tds, tds);
-    totals.finalPayout = add(totals.finalPayout, Number(yourShare) - tds);
-    const key = assignment.kiosk.machineCode;
-    const row = rowMap.get(key) ?? { machineCode: key, location: assignment.kiosk.location ?? '-', gross: zero(), net: zero(), companyShare: zero(), distributorShare: zero(), partnerShare: zero(), yourShare: zero(), tds: zero(), finalPayout: zero(), transactions: 0 };
-    row.gross = add(row.gross, split.grossAmount); row.net = add(row.net, split.netAmount); row.companyShare = add(row.companyShare, split.companyShare); row.distributorShare = add(row.distributorShare, distributorShare); row.partnerShare = add(row.partnerShare, partnerShare); row.yourShare = add(row.yourShare, yourShare); row.tds = add(row.tds, tds); row.finalPayout = add(row.finalPayout, Number(yourShare) - tds); row.transactions += 1;
-    rowMap.set(key, row);
+    const yourShareValue = decimal(yourShare);
+    const tds = orgType === 'COMPANY' ? new Prisma.Decimal(0) : yourShareValue.times(tdsRate);
+    target.gross = target.gross.plus(split.grossAmount);
+    target.gst = target.gst.plus(split.gstAmount ?? 0);
+    target.pgFee = target.pgFee.plus(split.pgFeeAmount ?? 0);
+    target.net = target.net.plus(split.netAmount ?? 0);
+    target.companyShare = target.companyShare.plus(split.companyShare ?? 0);
+    target.distributorShare = target.distributorShare.plus(distributorShare);
+    target.partnerShare = target.partnerShare.plus(partnerShare);
+    target.yourShare = target.yourShare.plus(yourShareValue);
+    target.tds = target.tds.plus(tds);
+    target.finalPayout = target.finalPayout.plus(yourShareValue.minus(tds));
+    target.transactions += 1;
+  };
+
+  const totals = { ...emptySplitMoney(), transactions: 0 };
+  const unallocated = { ...emptySplitMoney(), transactions: 0 };
+  const rows = new Map<string, RevenueSplitKioskRow>();
+  const groupMap = new Map<string, { agreementId: string | null; directOrgName: string | null; totals: RevenueSplitMoney & { transactions: number }; kiosks: Map<string, RevenueSplitKioskRow> }>();
+  const parties = new Map<string, { organizationId: string; name: string; type: string; share: Prisma.Decimal }>();
+  const addParty = (organization: { id: string; name: string; type: string } | null | undefined, share: Prisma.Decimal) => {
+    if (!organization || share.isZero()) return;
+    const current = parties.get(organization.id) ?? { organizationId: organization.id, name: organization.name, type: organization.type, share: new Prisma.Decimal(0) };
+    current.share = current.share.plus(share);
+    parties.set(organization.id, current);
+  };
+
+  for (const split of splits) {
+    // Unresolved splits have no trustworthy allocation. Keep their gross visible so
+    // the agreement table can be reconciled against the ledger instead of hiding it.
+    if (split.status !== 'RESOLVED') {
+      unallocated.gross = unallocated.gross.plus(split.grossAmount);
+      unallocated.transactions += 1;
+      continue;
+    }
+
+    const assignment = split.kioskAssignment;
+    const kiosk = assignment?.kiosk ?? split.transaction.kiosk;
+    applySplit(totals, split);
+    const machineKey = kiosk.machineCode;
+    const machineRow = rows.get(machineKey) ?? { ...emptySplitMoney(), machineCode: machineKey, location: kiosk.location ?? '-', transactions: 0 };
+    applySplit(machineRow, split);
+    rows.set(machineKey, machineRow);
+
+    const partnerAgreement = split.partnerAgreementId ? agreementById.get(split.partnerAgreementId) : undefined;
+    const distributorAgreement = split.distributorAgreementId ? agreementById.get(split.distributorAgreementId) : undefined;
+    const leafAgreement = partnerAgreement ?? distributorAgreement;
+    const groupKey = leafAgreement ? `agreement:${leafAgreement.id}` : `direct:${assignment?.organization.id ?? 'unassigned'}`;
+    const group = groupMap.get(groupKey) ?? {
+      agreementId: leafAgreement?.id ?? null,
+      directOrgName: leafAgreement ? null : assignment?.organization.name ?? 'Unassigned',
+      totals: { ...emptySplitMoney(), transactions: 0 },
+      kiosks: new Map<string, RevenueSplitKioskRow>(),
+    };
+    applySplit(group.totals, split);
+    const groupKiosk = group.kiosks.get(machineKey) ?? { ...emptySplitMoney(), machineCode: machineKey, location: kiosk.location ?? '-', transactions: 0 };
+    applySplit(groupKiosk, split);
+    group.kiosks.set(machineKey, groupKiosk);
+    groupMap.set(groupKey, group);
+
+    // Party totals use the money each party actually keeps, so IP royalty is
+    // excluded from the Company figure exactly as the headline "Your share" is.
+    const companyOrg = distributorAgreement?.parentOrg.type === 'COMPANY'
+      ? distributorAgreement.parentOrg
+      : partnerAgreement?.parentOrg.type === 'COMPANY'
+        ? partnerAgreement.parentOrg
+        : assignment?.organization.type === 'COMPANY'
+          ? assignment.organization
+          : null;
+    const distributorOrg = distributorAgreement?.childOrg.type === 'DISTRIBUTOR'
+      ? distributorAgreement.childOrg
+      : partnerAgreement?.parentOrg.type === 'DISTRIBUTOR'
+        ? partnerAgreement.parentOrg
+        : assignment?.organization.type === 'DISTRIBUTOR'
+          ? assignment.organization
+          : null;
+    const partnerOrg = partnerAgreement?.childOrg.type === 'PARTNER'
+      ? partnerAgreement.childOrg
+      : assignment?.organization.type === 'PARTNER'
+        ? assignment.organization
+        : null;
+    addParty(companyOrg, decimal(split.companyRetainedShare ?? split.companyShare));
+    addParty(distributorOrg, decimal(split.distributorShare));
+    addParty(partnerOrg, decimal(split.partnerShare));
   }
 
-  const numeric = (value: Prisma.Decimal) => value.toDecimalPlaces(2).toNumber();
+  const agreements = [...groupMap.values()]
+    .map((group) => {
+      const agreement = group.agreementId ? agreementById.get(group.agreementId) : undefined;
+      return {
+        ...splitMoneyNumbers(group.totals),
+        transactions: group.totals.transactions,
+        agreementId: group.agreementId,
+        label: agreement ? `${agreement.parentOrg.name} → ${agreement.childOrg.name}` : `Direct · ${group.directOrgName ?? 'Unassigned'}`,
+        parentOrgName: agreement?.parentOrg.name ?? null,
+        childOrgName: agreement?.childOrg.name ?? null,
+        parentSharePct: agreement ? Number(agreement.parentSharePct) : null,
+        childSharePct: agreement ? Number(agreement.childSharePct) : null,
+        status: agreement?.status ?? null,
+        effectiveFrom: agreement?.effectiveFrom.toISOString() ?? null,
+        effectiveTo: agreement?.effectiveTo?.toISOString() ?? null,
+        kiosks: [...group.kiosks.values()].map((row) => ({
+          ...splitMoneyNumbers(row),
+          machineCode: row.machineCode,
+          location: row.location,
+          transactions: row.transactions,
+        })),
+      };
+    })
+    .sort((a, b) => b.gross - a.gross);
+
+  const typeOrder: Record<string, number> = { COMPANY: 0, DISTRIBUTOR: 1, PARTNER: 2 };
+  const ledgerGross = totals.gross.plus(unallocated.gross);
   const result = {
     period,
     organizationType: orgType,
     tdsPercentage: Number((tdsRate * 100).toFixed(2)),
-    unresolvedCount,
-    totals: Object.fromEntries(Object.entries(totals).map(([key, value]) => [key, numeric(value)])),
-    rows: [...rowMap.values()].map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, value instanceof Prisma.Decimal ? numeric(value) : value]))),
+    range: {
+      from: (from ?? rangeStart)?.toISOString().slice(0, 10) ?? null,
+      to: to
+        ? to.toISOString().slice(0, 10)
+        : rangeEndExclusive
+          ? new Date(rangeEndExclusive.getTime() - 86_400_000).toISOString().slice(0, 10)
+          : null,
+    },
+    unresolvedCount: unallocated.transactions,
+    reconciliation: {
+      ledgerGross: ledgerGross.toDecimalPlaces(2).toNumber(),
+      allocatedGross: totals.gross.toDecimalPlaces(2).toNumber(),
+      unallocatedGross: unallocated.gross.toDecimalPlaces(2).toNumber(),
+      difference: ledgerGross.minus(totals.gross).minus(unallocated.gross).toDecimalPlaces(2).toNumber(),
+    },
+    totals: splitMoneyNumbers(totals),
+    parties: [...parties.values()]
+      .sort((a, b) => (typeOrder[a.type] ?? 9) - (typeOrder[b.type] ?? 9) || b.share.comparedTo(a.share))
+      .map((party) => ({ organizationId: party.organizationId, name: party.name, type: party.type, share: party.share.toDecimalPlaces(2).toNumber() })),
+    agreements,
+    rows: [...rows.values()].map((row) => ({
+      ...splitMoneyNumbers(row),
+      machineCode: row.machineCode,
+      location: row.location,
+      transactions: row.transactions,
+    })),
   };
   res.json(new ApiResponse(200, result, 'Agreement-aware revenue splits fetched successfully'));
 });

@@ -126,7 +126,8 @@ export const computeTransactionSplit = (
     };
   }
 
-  // 1. Calculate Base Deductions (Gross, GST, PG Fee, Net can always be calculated independently)
+  // 1. Calculate Base Deductions. Agreement shares are allocated from gross;
+  // GST and payment-gateway fees remain separate reporting deductions.
   const txGst = round2(txGross * context.gstRate);
   const txPgFee = round2(txGross * context.pgRate);
   const txNet = round2(txGross - txGst - txPgFee);
@@ -171,6 +172,15 @@ export const computeTransactionSplit = (
     calculatedAt: null,
   });
 
+  const hasValidSharePercentages = (agreement: any): boolean => {
+    const parent = Number(agreement.parentSharePct);
+    const child = Number(agreement.childSharePct);
+    return Number.isFinite(parent) && Number.isFinite(child)
+      && parent >= 0 && parent <= 100
+      && child >= 0 && child <= 100
+      && round2(parent + child) === 100;
+  };
+
   // 2. Resolve Historical Kiosk Assignment at exact millisecond occurredAt
   const matchingAssignments = context.kioskAssignments.filter((a: any) =>
     a.kioskId === tx.kioskId &&
@@ -203,7 +213,7 @@ export const computeTransactionSplit = (
   // 3. Resolve Network Agreement Chain (handling ACTIVE and TERMINATED valid agreements)
   if (assignedOrg.type === 'COMPANY') {
     // Machine assigned directly to Company
-    txCompanyShare = txNet;
+    txCompanyShare = txGross;
     txDistShare = 0;
     txPartnerShare = 0;
   } else if (assignedOrg.type === 'DISTRIBUTOR') {
@@ -232,9 +242,16 @@ export const computeTransactionSplit = (
     }
 
     const distAgreement = distAgreements[0];
+    if (!hasValidSharePercentages(distAgreement)) {
+      return buildUnresolved(
+        `Invalid Company-Distributor agreement shares for distributor ${assignedOrg.id}; shares must total 100%`,
+        false,
+        { kioskAssignmentId: assignment.id, distributorAgreementId: distAgreement.id }
+      );
+    }
     const alpha = Number(distAgreement.parentSharePct) / 100;
-    txCompanyShare = round2(txNet * alpha);
-    txDistShare = round2(txNet - txCompanyShare);
+    txCompanyShare = round2(txGross * alpha);
+    txDistShare = round2(txGross - txCompanyShare);
     txPartnerShare = 0;
     distributorAgreementId = distAgreement.id;
   } else if (assignedOrg.type === 'PARTNER') {
@@ -262,13 +279,20 @@ export const computeTransactionSplit = (
     }
 
     const validAgreement = partnerAgreements[0];
+    if (!hasValidSharePercentages(validAgreement)) {
+      return buildUnresolved(
+        `Invalid Partner agreement shares for partner ${assignedOrg.id}; shares must total 100%`,
+        false,
+        { kioskAssignmentId: assignment.id, partnerAgreementId: validAgreement.id }
+      );
+    }
     const parentType = validAgreement.parentOrg.type;
 
     if (parentType === 'COMPANY') {
       // Case B: Company -> Partner
       const alpha = Number(validAgreement.parentSharePct) / 100;
-      txCompanyShare = round2(txNet * alpha);
-      txPartnerShare = round2(txNet - txCompanyShare);
+      txCompanyShare = round2(txGross * alpha);
+      txPartnerShare = round2(txGross - txCompanyShare);
       txDistShare = 0;
       partnerAgreementId = validAgreement.id;
     } else if (parentType === 'DISTRIBUTOR') {
@@ -303,11 +327,22 @@ export const computeTransactionSplit = (
       }
 
       const distAgreement = distAgreements[0];
+      if (!hasValidSharePercentages(distAgreement)) {
+        return buildUnresolved(
+          `Invalid Company-Distributor agreement shares for distributor ${validAgreement.parentOrgId}; shares must total 100%`,
+          false,
+          {
+            kioskAssignmentId: assignment.id,
+            distributorAgreementId: distAgreement.id,
+            partnerAgreementId: validAgreement.id,
+          }
+        );
+      }
       const alpha = Number(distAgreement.parentSharePct) / 100;
       const beta = Number(validAgreement.parentSharePct) / 100;
 
-      txCompanyShare = round2(txNet * alpha);
-      const remainingNetworkShare = round2(txNet - txCompanyShare);
+      txCompanyShare = round2(txGross * alpha);
+      const remainingNetworkShare = round2(txGross - txCompanyShare);
       txDistShare = round2(remainingNetworkShare * beta);
       txPartnerShare = round2(remainingNetworkShare - txDistShare);
 
@@ -325,6 +360,25 @@ export const computeTransactionSplit = (
       `Unsupported organization type '${assignedOrg.type}' on kiosk assignment`,
       false,
       { kioskAssignmentId: assignment.id }
+    );
+  }
+
+  const allocationTotal = round2(txCompanyShare + txDistShare + txPartnerShare);
+  if (
+    allocationTotal !== round2(txGross)
+    || [txCompanyShare, txDistShare, txPartnerShare].some((share) => share < 0)
+  ) {
+    return buildUnresolved(
+      `Gross allocation does not reconcile for transaction ${tx.id}: expected ${round2(txGross)}, got ${allocationTotal}`,
+      false,
+      {
+        kioskAssignmentId: assignment.id,
+        distributorAgreementId,
+        partnerAgreementId,
+        companyShare: txCompanyShare,
+        distributorShare: txDistShare,
+        partnerShare: txPartnerShare,
+      }
     );
   }
 
@@ -484,7 +538,8 @@ export const computeTransactionSplit = (
  */
 export const calculatePendingTransactionSplits = async (
   batchSize: number = 1000,
-  maxBatches: number = 10
+  maxBatches: number = 10,
+  recalculateResolved: boolean = false,
 ): Promise<SplitCalculationResult> => {
   console.log('[Split Calculation] Starting pending transaction split calculation...');
 
@@ -496,7 +551,7 @@ export const calculatePendingTransactionSplits = async (
   try {
     // Preload SystemSettings once for the run
     const settings = await prisma.systemSettings.findUnique({ where: { id: 'default' } });
-    const gstRate = settings ? Number(settings.gstPercentage) / 100 : 0.18;
+    const gstRate = settings ? Number(settings.gstPercentage) / 100 : 0;
     const pgRate = settings ? Number(settings.pgFeePercentage) / 100 : 0.025;
 
     // Preload IP Profiles
@@ -527,6 +582,10 @@ export const calculatePendingTransactionSplits = async (
     );
 
     let batchIteration = 0;
+    const recalculationCutoff = recalculateResolved ? new Date() : null;
+    const retryStatuses: Array<'PENDING' | 'UNRESOLVED' | 'RESOLVED'> = recalculateResolved
+      ? ['PENDING', 'UNRESOLVED', 'RESOLVED']
+      : ['PENDING', 'UNRESOLVED'];
 
     // Loop through batches to process backlogs while avoiding memory starvation
     while (batchIteration < maxBatches) {
@@ -555,7 +614,10 @@ export const calculatePendingTransactionSplits = async (
       if (remainingQuota > 0) {
         const retryTransactions = await db.transaction.findMany({
           where: {
-            split: { status: { in: ['PENDING', 'UNRESOLVED'] } },
+            split: {
+              status: { in: retryStatuses },
+              ...(recalculationCutoff ? { updatedAt: { lte: recalculationCutoff } } : {}),
+            },
           },
           select: {
             id: true,
@@ -677,12 +739,12 @@ export const calculatePendingTransactionSplits = async (
 
           // Persist split with database-enforced concurrency protection
           if (tx.split) {
-            // Atomic update guard: only update if the current status in DB is NOT RESOLVED.
-            // If another concurrent worker already marked it RESOLVED, updateMany will safely update 0 rows.
+            // Atomic update guard: normal workers never overwrite a resolved split.
+            // The explicit recalculateResolved mode is reserved for changing the
+            // allocation basis or another deliberate historical recalculation.
             await db.transactionSplit.updateMany({
               where: {
-                id: tx.split.id,
-                status: { not: 'RESOLVED' },
+                ...(recalculateResolved ? { id: tx.split.id } : { id: tx.split.id, status: { not: 'RESOLVED' } }),
               },
               data: {
                 businessDate: splitPayload.businessDate,
@@ -742,8 +804,7 @@ export const calculatePendingTransactionSplits = async (
                 // Apply atomic update if still un-resolved.
                 await db.transactionSplit.updateMany({
                   where: {
-                    transactionId: splitPayload.transactionId,
-                    status: { not: 'RESOLVED' },
+                    ...(recalculateResolved ? { transactionId: splitPayload.transactionId } : { transactionId: splitPayload.transactionId, status: { not: 'RESOLVED' } }),
                   },
                   data: {
                     businessDate: splitPayload.businessDate,

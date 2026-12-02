@@ -134,22 +134,22 @@ export async function processRevenueStatement(
           if (assignment.organization.type === "DISTRIBUTOR") {
             if (agreement.parentOrg.type !== "COMPANY")
               throw new Error("Invalid Distributor agreement");
-            companyShare = money(net.mul(agreement.parentSharePct).div(100));
-            distributorShare = net.minus(companyShare);
+            companyShare = money(gross.mul(agreement.parentSharePct).div(100));
+            distributorShare = gross.minus(companyShare);
           } else if (assignment.organization.type === "PARTNER") {
             if (agreement.parentOrg.type === "COMPANY") {
-              companyShare = money(net.mul(agreement.parentSharePct).div(100));
-              partnerShare = net.minus(companyShare);
+              companyShare = money(gross.mul(agreement.parentSharePct).div(100));
+              partnerShare = gross.minus(companyShare);
               parentOrgType = "COMPANY";
             } else if (agreement.parentOrg.type === "DISTRIBUTOR") {
               const upstream = at(agreement.parentOrgId, payment.occurredAt);
               if (upstream.parentOrg.type !== "COMPANY")
                 throw new Error("Invalid upstream agreement");
-              companyShare = money(net.mul(upstream.parentSharePct).div(100));
+              companyShare = money(gross.mul(upstream.parentSharePct).div(100));
               distributorShare = money(
-                net.minus(companyShare).mul(agreement.parentSharePct).div(100),
+                gross.minus(companyShare).mul(agreement.parentSharePct).div(100),
               );
-              partnerShare = net.minus(companyShare).minus(distributorShare);
+              partnerShare = gross.minus(companyShare).minus(distributorShare);
               parentOrgType = "DISTRIBUTOR";
             } else throw new Error("Invalid Partner agreement");
           }

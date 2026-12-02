@@ -149,18 +149,45 @@ function RateEditor({
   )
 }
 
-function RevenueSplitPanel({ data, isLoading, isError, onRetry }: { data: RevenueSplits | undefined; isLoading: boolean; isError: boolean; onRetry: () => void }) {
+function RevenueSplitPanel({ data, isLoading, isError, onRetry, from, to, onFromChange, onToChange, onClearRange }: { data: RevenueSplits | undefined; isLoading: boolean; isError: boolean; onRetry: () => void; from: string; to: string; onFromChange: (value: string) => void; onToChange: (value: string) => void; onClearRange: () => void }) {
   if (isLoading) return <Panel title="Agreement revenue split"><Skeleton className="h-40 w-full" /></Panel>
   if (isError || !data) return <Panel title="Agreement revenue split"><ErrorState message="Couldn’t load agreement revenue splits." onRetry={onRetry} /></Panel>
   const moneyValue = (value: number) => money.format(value)
-  const labels = data.organizationType === "COMPANY" ? ["Company retained", "Distributor share", "Partner share"] : data.organizationType === "DISTRIBUTOR" ? ["Company share", "Your distributor share", "Partner share"] : ["Company share", "Distributor share", "Your partner share"]
-  const values = [data.organizationType === "COMPANY" ? data.totals.yourShare : data.totals.companyShare, data.totals.distributorShare, data.totals.partnerShare]
-  return <Panel title="Agreement revenue split" subtitle={`Calculated from resolved transaction splits · ${data.rows.length} machines · ${data.unresolvedCount} unresolved transactions`}>
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-      {[["Gross revenue", data.totals.gross], ["Net revenue", data.totals.net], [labels[0]!, values[0]!], [labels[1]!, values[1]!], [labels[2]!, values[2]!], ["Final payout", data.totals.finalPayout]].map(([label, value]) => <div key={String(label)} className="rounded-lg border border-border bg-background px-3 py-2"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 font-semibold tabular-nums">{moneyValue(Number(value))}</p></div>)}
+  const partyCards = [
+    { label: data.organizationType === "COMPANY" ? "Company retained" : "Company share", value: data.organizationType === "COMPANY" ? data.totals.yourShare : data.totals.companyShare },
+    { label: data.organizationType === "DISTRIBUTOR" ? "Your distributor share" : "Distributor share", value: data.totals.distributorShare },
+    { label: data.organizationType === "PARTNER" ? "Your partner share" : "Partner share", value: data.totals.partnerShare },
+  ]
+  const shareColumns = [
+    { label: "Company", value: (row: RevenueSplits["rows"][number]) => row.companyShare },
+    { label: "Distributor", value: (row: RevenueSplits["rows"][number]) => row.distributorShare },
+    { label: "Partner", value: (row: RevenueSplits["rows"][number]) => row.partnerShare },
+  ]
+  return <Panel title="Agreement revenue split" subtitle={`Calculated from resolved transaction splits · ${data.agreements.length} agreements · ${data.rows.length} machines · ${data.unresolvedCount} unresolved transactions`}>
+    <div className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-border/70 bg-muted/20 p-3">
+      <div><label htmlFor="split-from" className="mb-1.5 block text-xs font-medium text-muted-foreground">From</label><input id="split-from" className={inputClass} type="date" value={from} max={to || undefined} onChange={(event) => onFromChange(event.target.value)} /></div>
+      <div><label htmlFor="split-to" className="mb-1.5 block text-xs font-medium text-muted-foreground">To</label><input id="split-to" className={inputClass} type="date" value={to} min={from || undefined} onChange={(event) => onToChange(event.target.value)} /></div>
+      {(from || to) && <button type="button" className={buttonClass} onClick={onClearRange}>Clear dates</button>}
+      <p className="text-xs text-muted-foreground">Date bounds use the transaction business date in IST. A custom range overrides the period cards.</p>
     </div>
-    <div className="mt-4 overflow-x-auto rounded-lg border border-border/70"><table className="w-full min-w-[900px] text-sm whitespace-nowrap"><thead><tr className="border-b border-border bg-muted/40 text-left text-muted-foreground">{["Machine", "Gross", "Net", "Company", "Distributor", "Partner", "Your share", "TDS", "Final payout"].map((label) => <th key={label} className="px-3 py-3 font-medium">{label}</th>)}</tr></thead><tbody>{data.rows.map((row) => <tr key={row.machineCode} className="border-b border-border/60 last:border-0"><th className="px-3 py-3 text-left font-medium">{row.machineCode}</th>{[row.gross, row.net, row.companyShare, row.distributorShare, row.partnerShare, row.yourShare, row.tds, row.finalPayout].map((value, index) => <td key={index} className="px-3 py-3 tabular-nums">{moneyValue(value)}</td>)}</tr>)}</tbody></table></div>
-    <p className="mt-3 text-xs text-muted-foreground">TDS is {data.tdsPercentage}% for distributor/partner payouts. Company retained share already accounts for IP royalty where applicable.</p>
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+      {[['Gross revenue', data.totals.gross], ['Net revenue', data.totals.net], ...partyCards.map((card) => [card.label, card.value] as const), ['Final payout', data.totals.finalPayout]].map(([label, value]) => <div key={String(label)} className="rounded-lg border border-border bg-background px-3 py-2"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 font-semibold tabular-nums">{moneyValue(Number(value))}</p></div>)}
+    </div>
+    <div className="mt-4 grid gap-3 sm:grid-cols-4">
+      {[['Ledger gross', data.reconciliation.ledgerGross], ['Allocated', data.reconciliation.allocatedGross], ['Unallocated', data.reconciliation.unallocatedGross], ['Difference', data.reconciliation.difference]].map(([label, value]) => <div key={String(label)} className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 font-semibold tabular-nums">{moneyValue(Number(value))}</p></div>)}
+    </div>
+    <div className="mt-4 space-y-3">
+      {data.agreements.length ? data.agreements.map((agreement) => <details key={agreement.agreementId ?? agreement.label} className="rounded-lg border border-border/70" open>
+        <summary className="cursor-pointer list-none px-3 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div><p className="font-medium">{agreement.label}</p><p className="mt-1 text-xs text-muted-foreground">{agreement.transactions} transactions · {agreement.kiosks.length} kiosks{agreement.parentSharePct !== null ? ` · ${agreement.parentSharePct}/${agreement.childSharePct}% split` : ''}</p></div>
+            <p className="font-semibold tabular-nums">{moneyValue(agreement.gross)}</p>
+          </div>
+        </summary>
+        <div className="overflow-x-auto border-t border-border/70"><table className="w-full min-w-[900px] text-sm whitespace-nowrap"><thead><tr className="bg-muted/40 text-left text-muted-foreground">{['Kiosk', 'Gross', 'Net', ...shareColumns.map((column) => column.label), 'Your share', 'TDS', 'Final payout'].map((label) => <th key={label} className="px-3 py-3 font-medium">{label}</th>)}</tr></thead><tbody>{agreement.kiosks.map((row) => <tr key={row.machineCode} className="border-t border-border/60"><th className="px-3 py-3 text-left font-medium">{row.machineCode}<span className="ml-2 text-xs font-normal text-muted-foreground">{row.location}</span></th>{[row.gross, row.net, ...shareColumns.map((column) => column.value(row)), row.yourShare, row.tds, row.finalPayout].map((value, index) => <td key={index} className="px-3 py-3 tabular-nums">{moneyValue(value)}</td>)}</tr>)}</tbody></table></div>
+      </details>) : <p className="rounded-lg border border-border/70 p-4 text-sm text-muted-foreground">No resolved agreement allocations are available for this range.</p>}
+    </div>
+    <p className="mt-3 text-xs text-muted-foreground">TDS is {data.tdsPercentage}% for distributor/partner payouts. Company retained share already accounts for IP royalty where applicable. Difference should be ₹0; unresolved payments remain visible separately instead of being double-counted.</p>
   </Panel>
 }
 
@@ -171,6 +198,8 @@ export default function RevenueScreen() {
   const [search, setSearch] = useState("")
   const [machineSort, setMachineSort] = useState<"totalRevenue" | "thisMonth" | "today" | "machineCode">("totalRevenue")
   const [selectedPeriod, setSelectedPeriod] = useState<RevenuePeriod | null>(null)
+  const [splitFrom, setSplitFrom] = useState("")
+  const [splitTo, setSplitTo] = useState("")
   const [machinePage, setMachinePage] = useState(1)
   const [editing, setEditing] = useState(false)
   const [paymentsPage, setPaymentsPage] = useState(1)
@@ -194,8 +223,8 @@ export default function RevenueScreen() {
   })
   const splitPeriod: RevenueSplitPeriod = selectedPeriod ?? "totalRevenue"
   const revenueSplits = useQuery({
-    queryKey: ["revenue-splits", ...scope, splitPeriod],
-    queryFn: () => fetchRevenueSplits(splitPeriod),
+    queryKey: ["revenue-splits", ...scope, splitPeriod, splitFrom, splitTo],
+    queryFn: () => fetchRevenueSplits(splitPeriod, splitFrom || undefined, splitTo || undefined),
     enabled: canViewRevenue && !isIpParty,
     staleTime: 60_000,
     retry: 1,
@@ -383,7 +412,7 @@ export default function RevenueScreen() {
           </div>
           {rates.isSuccess && <p className="-mt-3 text-xs text-muted-foreground">Estimate applies gateway fees to gross, then estimates TDS on the remaining amount. GST is not charged. Actual TDS and payouts vary by distributor/partner agreements; finalized statements are authoritative.</p>}
           <RevenueTrendChart />
-          <RevenueSplitPanel data={revenueSplits.data} isLoading={revenueSplits.isLoading} isError={revenueSplits.isError} onRetry={() => void revenueSplits.refetch()} />
+          <RevenueSplitPanel data={revenueSplits.data} isLoading={revenueSplits.isLoading} isError={revenueSplits.isError} onRetry={() => void revenueSplits.refetch()} from={splitFrom} to={splitTo} onFromChange={(value) => { setSplitFrom(value); setMachinePage(1) }} onToChange={(value) => { setSplitTo(value); setMachinePage(1) }} onClearRange={() => { setSplitFrom(""); setSplitTo(""); setMachinePage(1) }} />
           <Panel title="Machine revenue" subtitle={`${filtered.length} ${selectedPeriod ? `${selectedPeriod === "today" ? "today" : selectedPeriod === "thisMonth" ? "this-month" : "all-time"} revenue machines` : "machines"} · gross recognized revenue by assignment window`}>
             <div className="mb-4 flex flex-wrap items-end gap-3">
               <div className="min-w-56 flex-1"><label htmlFor="revenue-search" className="mb-1.5 block text-xs font-medium text-muted-foreground">Find a machine</label><div className="relative"><Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"/><input id="revenue-search" className={`${inputClass} pl-9`} placeholder="Machine, location, distributor or partner" value={search} onChange={(event) => { setSearch(event.target.value); setMachinePage(1) }}/></div></div>
