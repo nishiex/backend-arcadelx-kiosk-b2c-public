@@ -39,8 +39,12 @@ export async function run(c: any) {
   await http('membership-repeat-approval-denied',co,'POST',route,{action:'APPROVE',role:'STAFF'},400);
   await http('membership-owner-demote-to-staff',co,'PATCH',`/api/members/${pending.id}/role`,{role:'STAFF'},200);
   await http('membership-admin-remove-staff',actors[`${co.label}-ADMIN`],'DELETE',`/api/members/${pending.id}`,undefined,200);
-  check('membership-removal-retains-user',!(await prisma.membership.findUnique({where:{id:pending.id}})) && !!(await prisma.user.findUnique({where:{id:user.id}})));
-  await http('removed-user-cannot-rejoin-existing-email',null,'POST','/api/auth/join',{name:'Membership joiner',email,password:c.password,inviteCode:code},409);
+  check('membership-removal-deletes-user',!(await prisma.membership.findUnique({where:{id:pending.id}})) && !(await prisma.user.findUnique({where:{id:user.id}})));
+  const rejoined = await http('removed-user-can-rejoin-existing-email',null,'POST','/api/auth/join',{name:'Membership joiner',email,password:c.password,inviteCode:code},201);
+  const rejoinedUserId = rejoined.data.data.user.id;
+  await prisma.refreshToken.deleteMany({where:{userId:rejoinedUserId}});
+  await prisma.membership.deleteMany({where:{userId:rejoinedUserId}});
+  await prisma.user.delete({where:{id:rejoinedUserId}});
   const rejectedEmail='membership-rejected@example.invalid';
   await http('membership-second-public-join',null,'POST','/api/auth/join',{name:'Reject joiner',email:rejectedEmail,password:c.password,inviteCode:code},201);
   const rejected = await prisma.user.findUniqueOrThrow({where:{email:rejectedEmail},include:{membership:true}});

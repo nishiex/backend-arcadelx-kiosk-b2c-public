@@ -198,10 +198,12 @@ export const removeMember = asyncHandler(async (req: Request, res: Response) => 
   if (targetRoleWeight >= actingRoleWeight) throw new ApiError( 403,'You cannot remove a user with a role equal to or higher than yours');
   
 
-  await prisma.membership.delete({
-    where: {
-      id: membershipId,
-    },
+  await prisma.$transaction(async (tx) => {
+    // Remove credentials and membership together with the account so a removed
+    // member cannot retain a refresh session or remain in the User table.
+    await tx.refreshToken.deleteMany({ where: { userId: targetMembership.userId } });
+    await tx.membership.delete({ where: { id: membershipId } });
+    await tx.user.delete({ where: { id: targetMembership.userId } });
   });
 
   res.status(200).json( new ApiResponse(200, null, 'Member removed successfully') );
