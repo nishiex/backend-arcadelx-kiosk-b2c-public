@@ -2,13 +2,15 @@
 
 import React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { UserCog, Check, X } from "lucide-react"
+import { UserCog, Check, X, UserRoundMinus } from "lucide-react"
 import { toast } from "sonner"
 import {
   MANAGEABLE_ROLES,
   fetchPendingMembers,
   fetchMembers,
   handleJoinRequest,
+  removeMember,
+  updateMemberRole,
   type ManageableRole,
 } from "@/lib/backend-api"
 import { useMe } from "@/hooks/useMe"
@@ -32,6 +34,7 @@ export default function UsersScreen() {
 
   const [error, setError] = React.useState<string | null>(null)
   const [approveRole, setApproveRole] = React.useState<Record<string, ManageableRole>>({})
+  const [memberRole, setMemberRole] = React.useState<Record<string, ManageableRole>>({})
 
   const pendingQ = useQuery({
     queryKey: ["pending-members", organizationId, page, pageSize],
@@ -62,6 +65,28 @@ export default function UsersScreen() {
     },
     onError: (e: Error) => { toast.error(e.message); setError(e.message); invalidate() },
   })
+
+  const roleMut = useMutation({
+    mutationFn: ({ id, role }: { id: string; role: ManageableRole }) => updateMemberRole(id, role),
+    onSuccess: () => {
+      toast.success("Member role updated")
+      setError(null)
+      invalidate()
+    },
+    onError: (e: Error) => { toast.error(e.message); setError(e.message); invalidate() },
+  })
+
+  const removeMut = useMutation({
+    mutationFn: (id: string) => removeMember(id),
+    onSuccess: () => {
+      toast.success("Member removed")
+      setError(null)
+      invalidate()
+    },
+    onError: (e: Error) => { toast.error(e.message); setError(e.message); invalidate() },
+  })
+
+  const memberMutationPending = approveMut.isPending || roleMut.isPending || removeMut.isPending
 
   const pending = pendingQ.data?.data ?? []
   const members = membersQ.data ?? []
@@ -103,7 +128,14 @@ export default function UsersScreen() {
 
       <div className="rounded-xl border border-border bg-card">
         <div className="border-b border-border px-4 py-3"><h2 className="text-sm font-semibold tracking-tight">Active Users <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-xs font-medium">{members.length}</span></h2></div>
-        {membersQ.isLoading ? <div className="p-4"><Skeleton className="h-12 w-full" /></div> : membersQ.isError ? <ErrorState className="py-10" message="Couldn't load active users." onRetry={() => membersQ.refetch()} /> : !members.length ? <EmptyState className="py-10" icon={<UserCog size={30} />} message="No active users found." /> : <ul className="divide-y divide-border/60">{members.map(member => <li key={member.id} className="flex flex-wrap items-center gap-3 px-4 py-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground">{member.user.name.slice(0, 2).toUpperCase()}</span><div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{member.user.name}</div><div className="truncate text-xs text-muted-foreground">{member.user.email}</div></div><span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">{ROLE_LABELS[member.role ?? "STAFF"] ?? member.role ?? "Member"}</span></li>)}</ul>}
+        {membersQ.isLoading ? <div className="p-4"><Skeleton className="h-12 w-full" /></div> : membersQ.isError ? <ErrorState className="py-10" message="Couldn't load active users." onRetry={() => membersQ.refetch()} /> : !members.length ? <EmptyState className="py-10" icon={<UserCog size={30} />} message="No active users found." /> : <ul className="divide-y divide-border/60">{members.map(member => {
+          const isSelf = member.user.id === me?.id
+          const canManageMember = !isSelf && member.role !== null && member.role !== undefined &&
+            (role === "OWNER" || (role === "ADMIN" && member.role !== "OWNER" && member.role !== "ADMIN"))
+          const selectedRole = memberRole[member.id] ?? (member.role === "ADMIN" || member.role === "MANAGER" || member.role === "STAFF" ? member.role : "STAFF")
+          const roleOptions = role === "OWNER" ? MANAGEABLE_ROLES : MANAGEABLE_ROLES.filter(value => value !== "ADMIN")
+          return <li key={member.id} className="flex flex-wrap items-center gap-3 px-4 py-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground">{member.user.name.slice(0, 2).toUpperCase()}</span><div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{member.user.name}{isSelf && <span className="ml-2 text-xs text-muted-foreground">(you)</span>}</div><div className="truncate text-xs text-muted-foreground">{member.user.email}</div></div><span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">{ROLE_LABELS[member.role ?? "STAFF"] ?? member.role ?? "Member"}</span>{canManageMember && <><select aria-label={`New role for ${member.user.name}`} disabled={memberMutationPending} value={selectedRole} onChange={(e) => setMemberRole(p => ({ ...p, [member.id]: e.target.value as ManageableRole }))} className="rounded-lg border border-border bg-background px-2 py-1.5 text-xs outline-none focus:ring-2 focus:ring-primary/40">{roleOptions.map(value => <option key={value} value={value}>{ROLE_LABELS[value]}</option>)}</select><button type="button" disabled={memberMutationPending || selectedRole === member.role} onClick={() => roleMut.mutate({ id: member.id, role: selectedRole })} className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium transition hover:bg-muted disabled:opacity-50">Save</button><button type="button" disabled={memberMutationPending} onClick={() => { if (window.confirm(`Remove ${member.user.name} from this organization?`)) removeMut.mutate(member.id) }} className="inline-flex items-center gap-1.5 rounded-lg border border-destructive/30 px-3 py-1.5 text-xs font-medium text-destructive transition hover:bg-destructive/10 disabled:opacity-50"><UserRoundMinus size={14} /> Remove</button></>}</li>
+        })}</ul>}
       </div>
 
       {error && (
@@ -154,7 +186,7 @@ export default function UsersScreen() {
                   </div>
                   <select
                     aria-label={`Role for ${req.user?.name ?? "member"}`}
-                    disabled={approveMut.isPending}
+                    disabled={memberMutationPending}
                     value={chosen}
                     onChange={(e) =>
                       setApproveRole((p) => ({ ...p, [req.id]: e.target.value as ManageableRole }))
@@ -169,14 +201,14 @@ export default function UsersScreen() {
                   </select>
                   <button
                     onClick={() => approveMut.mutate({ id: req.id, action: "APPROVE", role: chosen })}
-                    disabled={approveMut.isPending}
+                    disabled={memberMutationPending}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
                   >
                     <Check size={14} /> Approve
                   </button>
                   <button
                     onClick={() => approveMut.mutate({ id: req.id, action: "REJECT" })}
-                    disabled={approveMut.isPending}
+                    disabled={memberMutationPending}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium transition hover:bg-muted disabled:opacity-50"
                   >
                     <X size={14} /> Reject
@@ -190,8 +222,8 @@ export default function UsersScreen() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-xs text-muted-foreground">
             <p role="status">{total ? `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} of ${total} requests` : "0 pending requests"} · Page {page} of {totalPages}{pendingQ.isFetching && " · Updating…"}</p>
             <nav aria-label="Member request pagination" className="flex gap-2">
-              <button type="button" disabled={page <= 1 || pendingQ.isFetching || approveMut.isPending} onClick={() => setPage(value => value - 1)} className="rounded-md border border-border px-3 py-2 hover:bg-muted disabled:opacity-50">Previous</button>
-              <button type="button" disabled={page >= totalPages || pendingQ.isFetching || approveMut.isPending} onClick={() => setPage(value => value + 1)} className="rounded-md border border-border px-3 py-2 hover:bg-muted disabled:opacity-50">Next</button>
+              <button type="button" disabled={page <= 1 || pendingQ.isFetching || memberMutationPending} onClick={() => setPage(value => value - 1)} className="rounded-md border border-border px-3 py-2 hover:bg-muted disabled:opacity-50">Previous</button>
+              <button type="button" disabled={page >= totalPages || pendingQ.isFetching || memberMutationPending} onClick={() => setPage(value => value + 1)} className="rounded-md border border-border px-3 py-2 hover:bg-muted disabled:opacity-50">Next</button>
             </nav>
           </div>
         )}

@@ -1054,6 +1054,29 @@ export async function handleJoinRequest(
   await handleRes<unknown>(res);
 }
 
+/** Update an active member's base role. */
+export async function updateMemberRole(
+  membershipId: string,
+  role: ManageableRole,
+): Promise<void> {
+  const res = await apiFetch(`/api/members/${encodeURIComponent(membershipId)}/role`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ role }),
+  });
+  await handleRes<unknown>(res);
+}
+
+/** Remove an active member from the organization. */
+export async function removeMember(membershipId: string): Promise<void> {
+  const res = await apiFetch(`/api/members/${encodeURIComponent(membershipId)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  await handleRes<unknown>(res);
+}
+
 // ---- Agreements ----
 // Decimal/Int columns arrive as strings over JSON, so display fields are widened
 // and coerced at render time instead of being assumed numeric.
