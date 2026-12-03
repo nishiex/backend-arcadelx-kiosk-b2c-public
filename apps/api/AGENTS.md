@@ -124,9 +124,9 @@ echoing the *existing* price and saving nothing. That silent no-op is what made 
 device-only change look like an unsupported upstream feature, and only the service's read-back
 caught it -- an upstream "success" body cannot be trusted on its own.
 
-Confirmed live on one offline device and reverted: `POST
-/api/v1/devices/{device_id}/games/{game_id}/price` with `{ price, replay_price }` sets
-`has_override=1` with the override price and leaves the catalog and every other device
+Confirmed live on one offline device and reverted: `POST /api/v1/launcher/games` with
+`{ kiosk_id, game_id, price, replay_price }` updates that kiosk's game price and leaves the
+catalog and every other device
 unchanged; `POST /api/v1/devices/{device_id}/prices/reset` removes the overrides and reports
 `removed_overrides`. `audits/devices/verify-device-price-override.ts` drives the real service
 through that cycle (it refuses to run without `ALLOW_LIVE_MOTHERSHIP_WRITE=1`) and records

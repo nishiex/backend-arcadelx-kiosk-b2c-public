@@ -4,8 +4,8 @@
 //
 // Why this exists: the device-scoped write previously sent `{ override_price, ... }`, which
 // Mothership accepted with 200 "success" and ignored, so every per-device price change
-// looked like an unsupported upstream feature. The confirmed contract is `{ price,
-// replay_price }` (2026-10-13). This script drives the real service against the live host
+// looked like an unsupported upstream feature. The launcher POST contract is `{ kiosk_id,
+// game_id, price, replay_price }`. This script drives the real service against the live host
 // for one offline device and one game, proves the override persisted and that no other
 // device or catalog price moved, then resets the device again -- it leaves no state behind.
 //

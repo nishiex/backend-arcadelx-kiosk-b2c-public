@@ -5,12 +5,12 @@
  *   FORBIDDEN   /api/v1/devices/{device_id}/price          (whole device price map)
  *   ALLOWED     /api/v1/devices/{device_id}/prices         (read)
  *   ALLOWED     /api/v1/devices/{device_id}/prices/reset   (reset)
- *   ALLOWED     /api/v1/devices/{device_id}/games/{game_id}/price
+ *   ALLOWED     /api/v1/launcher/games                         (kiosk-scoped POST)
  *   ALLOWED     /api/v1/games/{game_id}/metadata           (fleet default)
  *
  * The device-wide write replaces every price on the machine in one body, cannot be scoped to
  * a single game, and a malformed body can blank the device's prices. Per-kiosk changes belong
- * on the per-game endpoint so the change is attributable and verifiable on the launcher feed.
+ * on the launcher endpoint so the change is attributable and verifiable on the launcher feed.
  *
  * Usage: node audits/pricing-endpoint-guard/check.cjs
  * Exit code 1 when a forbidden reference is found, so it can gate a commit or CI step.
@@ -76,5 +76,5 @@ for (const finding of findings) {
   console.error(`  ${finding.file}:${finding.line}  ${finding.match}`)
   console.error(`      ${finding.source}`)
 }
-console.error('\nUse /devices/{id}/games/{game_id}/price for one kiosk, or /games/{game_id}/metadata for the fleet.')
+console.error('\nUse /launcher/games with kiosk_id and game_id for one kiosk, or /games/{game_id}/metadata for the fleet.')
 process.exit(1)
