@@ -35,6 +35,8 @@ const envSchema = z.object({
   EOD_PRICE_JOBS_ENABLED: z.enum(['true', 'false']).default('false'),
   MOTHERSHIP_ANALYTICS_SUMMARY_URL: z.string().url().default('https://main.arcadelx.games/api/v1/analytics/summary'),
   MOTHERSHIP_API_URL: z.string().url().default('http://200.234.43.147:8080'),
+  // Browser-visible path used by the HTTPS reverse proxy for this API.
+  API_PUBLIC_PREFIX: z.string().regex(/^\/[A-Za-z0-9/_-]*$/, 'API_PUBLIC_PREFIX must start with /').default('/api'),
 });
 
 const productionSchema = envSchema.extend({

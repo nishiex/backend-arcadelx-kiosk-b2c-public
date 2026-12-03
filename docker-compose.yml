@@ -28,6 +28,8 @@ services:
       # Let the Jenkins-provisioned .env enable scheduled price updates. Keep the
       # safe default off for local stacks that do not intentionally use Redis jobs.
       EOD_PRICE_JOBS_ENABLED: ${EOD_PRICE_JOBS_ENABLED:-false}
+      # Public reverse-proxy path used for browser refresh-token cookies.
+      API_PUBLIC_PREFIX: ${API_PUBLIC_PREFIX:-/api}
     extra_hosts:
       # Makes host.docker.internal available on Linux too, for a DB on the host.
       - "host.docker.internal:host-gateway"
@@ -54,8 +56,10 @@ services:
       args:
         # Baked into the Next rewrites at build time; must reach the API by service name.
         BACKEND_API_URL: http://api:4000
+        NEXT_PUBLIC_ARCADELX_API_PREFIX: ${NEXT_PUBLIC_ARCADELX_API_PREFIX:-/api}
     environment:
       BACKEND_API_URL: http://api:4000
+      NEXT_PUBLIC_ARCADELX_API_PREFIX: ${NEXT_PUBLIC_ARCADELX_API_PREFIX:-/api}
     restart: unless-stopped
     ports:
       - "3000:3000"

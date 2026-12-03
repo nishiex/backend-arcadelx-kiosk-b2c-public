@@ -10,6 +10,7 @@ import { Loader2, User, Mail, Lock, Ticket, Eye, EyeOff } from "lucide-react"
 import { cn } from "@workspace/ui/lib/utils"
 import { gsap, prefersReducedMotion, EASE } from "@/lib/gsap"
 import { beginMutationToast } from "@/lib/mutation-toast"
+import { arcadelxApiPath } from "@/lib/session-api"
 
 type FormValues = {
   name: string
@@ -45,7 +46,7 @@ export default function JoinForm() {
   const onSubmit = async (values: FormValues) => {
     const mutationToast = beginMutationToast({ method: "POST" }, "Creating account…")
     try {
-      const res = await fetch("/api/auth/join", {
+      const res = await fetch(arcadelxApiPath("/api/auth/join"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",

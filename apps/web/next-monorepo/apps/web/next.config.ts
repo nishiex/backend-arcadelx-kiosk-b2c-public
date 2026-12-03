@@ -29,6 +29,10 @@ const nextConfig: NextConfig = {
         destination: `${BACKEND_API_URL}/api/:path*`,
       },
       {
+        source: "/arcadelx-backend/api/:path*",
+        destination: `${BACKEND_API_URL}/api/:path*`,
+      },
+      {
         source: "/mothership-api/:path*",
         destination: `${MOTHERSHIP_API_URL}/:path*`,
       },

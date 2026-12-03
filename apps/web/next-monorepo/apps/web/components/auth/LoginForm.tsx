@@ -11,6 +11,7 @@ import { cn } from "@workspace/ui/lib/utils"
 import { gsap, prefersReducedMotion, EASE } from "@/lib/gsap"
 import { beginMutationToast } from "@/lib/mutation-toast"
 import { fetchMe } from "@/lib/backend-api"
+import { arcadelxApiPath } from "@/lib/session-api"
 
 type FormValues = { email: string; password: string }
 
@@ -44,7 +45,7 @@ export default function LoginForm({ audience = "operator" }: { audience?: LoginA
   const onSubmit = async (values: FormValues) => {
     const mutationToast = beginMutationToast({ method: "POST" }, "Signing in…")
     try {
-      const res = await fetch("/api/auth/login", {
+      const res = await fetch(arcadelxApiPath("/api/auth/login"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",

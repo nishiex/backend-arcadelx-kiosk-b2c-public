@@ -6,6 +6,7 @@ import { useForm } from "react-hook-form"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react"
+import { arcadelxApiPath } from "@/lib/session-api"
 
 type FormValues = { email: string; password: string }
 
@@ -28,7 +29,7 @@ export default function StudioLogin() {
 
   const onSubmit = async (values: FormValues) => {
     try {
-      const res = await fetch("/api/auth/login", {
+      const res = await fetch(arcadelxApiPath("/api/auth/login"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -39,7 +40,7 @@ export default function StudioLogin() {
 
       queryClient.clear()
 
-      const meRes = await fetch("/api/auth/me", { credentials: "include", cache: "no-store" })
+      const meRes = await fetch(arcadelxApiPath("/api/auth/me"), { credentials: "include", cache: "no-store" })
       const meJson = meRes.ok ? await meRes.json().catch(() => ({})) : {}
       const orgType = meJson?.user?.membership?.organization?.type
 

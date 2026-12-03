@@ -1,4 +1,4 @@
-import { sessionApiFetch, setSigningOut, waitForSessionRefresh } from "./session-api"
+import { arcadelxApiPath, sessionApiFetch, setSigningOut, waitForSessionRefresh } from "./session-api"
 
 export type ApiResponse<T> = {
   statusCode: number;
@@ -555,7 +555,7 @@ export async function logout(): Promise<void> {
   try {
     // Finish any refresh already in flight before revoking its resulting token.
     await waitForSessionRefresh();
-    const res = await fetch('/api/auth/refresh/logout', {
+    const res = await fetch(arcadelxApiPath('/api/auth/refresh/logout'), {
       method: 'POST', credentials: 'include', signal: AbortSignal.timeout(15000),
     });
     await handleRes<null>(res);

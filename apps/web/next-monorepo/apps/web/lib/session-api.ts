@@ -5,11 +5,19 @@ import { beginMutationToast } from "./mutation-toast"
 let refreshing: Promise<boolean> | null = null
 let signingOut = false
 const API_REQUEST_TIMEOUT_MS = 20_000
+// Keep the browser-facing ArcadeLX API separate from Mothership's `/api/*`.
+// Local development retains `/api`; production uses `/arcadelx-backend/api`.
+const ARCADELX_API_PREFIX = (process.env.NEXT_PUBLIC_ARCADELX_API_PREFIX || "/api").replace(/\/$/, "")
+
+export function arcadelxApiPath(input: string): string {
+  if (input === "/api") return ARCADELX_API_PREFIX
+  return input.startsWith("/api/") ? `${ARCADELX_API_PREFIX}${input.slice(4)}` : input
+}
 
 function refreshSession(): Promise<boolean> {
   if (signingOut) return Promise.resolve(false)
   if (!refreshing) {
-    refreshing = fetch("/api/auth/refresh", { method: "POST", credentials: "include", signal: AbortSignal.timeout(15000) })
+    refreshing = fetch(arcadelxApiPath("/api/auth/refresh"), { method: "POST", credentials: "include", signal: AbortSignal.timeout(15000) })
       .then((response) => response.ok)
       .catch(() => false)
       .finally(() => { refreshing = null })
@@ -37,9 +45,10 @@ export async function sessionApiFetch(
   if (!opts.signal) opts.signal = AbortSignal.timeout(API_REQUEST_TIMEOUT_MS)
   const mutationToast = options?.silent ? null : beginMutationToast(opts)
   try {
-    const response = await fetch(input, opts)
+    const requestInput = arcadelxApiPath(input)
+    const response = await fetch(requestInput, opts)
     if (response.status !== 401 || /\/api\/auth\/(login|refresh|logout)/.test(input)) return response
-    return (await refreshSession()) ? fetch(input, opts) : response
+    return (await refreshSession()) ? fetch(requestInput, opts) : response
   } finally {
     mutationToast?.finish()
   }

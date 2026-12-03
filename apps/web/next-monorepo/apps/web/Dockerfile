@@ -10,6 +10,8 @@ RUN npm ci
 
 ARG BACKEND_API_URL=http://api:4000
 ENV BACKEND_API_URL=$BACKEND_API_URL
+ARG NEXT_PUBLIC_ARCADELX_API_PREFIX=/api
+ENV NEXT_PUBLIC_ARCADELX_API_PREFIX=$NEXT_PUBLIC_ARCADELX_API_PREFIX
 ENV NEXT_TELEMETRY_DISABLED=1
 
 RUN npm run build --workspace=web
@@ -22,6 +24,7 @@ ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV BACKEND_API_URL=http://api:4000
+ENV NEXT_PUBLIC_ARCADELX_API_PREFIX=/api
 
 COPY --from=builder --chown=node:node /app/apps/web/.next/standalone ./
 COPY --from=builder --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static

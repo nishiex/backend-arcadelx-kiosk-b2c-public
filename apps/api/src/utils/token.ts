@@ -15,6 +15,7 @@ const cookieOptions = {
   secure: env.NODE_ENV === 'production',
   sameSite: 'strict' as const,
 };
+const refreshCookiePath = `${env.API_PUBLIC_PREFIX.replace(/\/$/, '')}/auth/refresh`;
 
 function expiryToMs(expiry: string): number {
   const match = /^(\d+(?:\.\d+)?)([mhd])$/i.exec(expiry);
@@ -62,12 +63,12 @@ export const setTokenCookies = (res: any, accessToken: string, refreshToken: str
   // Access token cookie (shorter lifespan handled by JWT expiry, but we can set maxAge too)
   res.cookie('access_token', accessToken, { ...cookieOptions, maxAge: ACCESS_COOKIE_EXPIRY }); 
   // Refresh token cookie
-  res.cookie('refresh_token', refreshToken, { ...cookieOptions, path: '/api/auth/refresh', maxAge: REFRESH_COOKIE_EXPIRY }); 
+  res.cookie('refresh_token', refreshToken, { ...cookieOptions, path: refreshCookiePath, maxAge: REFRESH_COOKIE_EXPIRY });
   res.cookie(SESSION_HINT_COOKIE, '1', { ...cookieOptions, path: '/', maxAge: REFRESH_COOKIE_EXPIRY }); 
 };
 
 export const clearTokenCookies = (res: Response) => {
   res.clearCookie('access_token', { ...cookieOptions, path: '/' });
-  res.clearCookie('refresh_token', { ...cookieOptions, path: '/api/auth/refresh' });
+  res.clearCookie('refresh_token', { ...cookieOptions, path: refreshCookiePath });
   res.clearCookie(SESSION_HINT_COOKIE, { ...cookieOptions, path: '/' });
 };
