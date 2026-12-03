@@ -25,9 +25,23 @@ globalThis.fetch = async (input, init) => {
       total_kiosks: 2,
     });
   }
+  if (url.pathname === '/api/v1/devices') {
+    return Response.json({
+      devices: [
+        { device_id: 'D1', is_online: true },
+        { device_id: 'D2', is_online: true },
+      ],
+    });
+  }
   if (url.pathname === '/api/v1/games') {
     return Response.json({
       games: [{ game_id: gameId, display_name: gameId, price: 120, replay_price: 50 }],
+    });
+  }
+  if (url.pathname === '/api/v1/launcher/games' && method === 'GET') {
+    return Response.json({
+      games: [{ GameId: gameId, GameName: gameId, IconUrl: null, PosterUrl: null }],
+      coming_soon: [],
     });
   }
   if (url.pathname.endsWith('/prices') && method === 'GET') {
@@ -45,15 +59,16 @@ globalThis.fetch = async (input, init) => {
       status: 'success',
     });
   }
-  if (
-    url.pathname === `/api/v1/devices/D1/games/${encodeURIComponent(gameId)}/price` &&
-    method === 'POST'
-  ) {
+  if (url.pathname === '/api/v1/launcher/games' && method === 'POST') {
     const body = JSON.parse(String(init?.body)) as {
+      kiosk_id: string;
+      game_id: string;
       price: number;
       replay_price: number;
     };
-    devicePrices.set('D1', { price: body.price, replayPrice: body.replay_price });
+    assert.equal(body.kiosk_id, 'D1');
+    assert.equal(body.game_id, gameId);
+    devicePrices.set(body.kiosk_id, { price: body.price, replayPrice: body.replay_price });
     deviceWriteCount += 1;
     return Response.json({ status: 'success' });
   }
@@ -78,12 +93,15 @@ assert.deepEqual(result, {
   price: 120,
   replayPrice: 40,
   scope: 'DEVICE_GAME_OVERRIDE',
+  status: 'APPLIED',
 });
 assert.ok(row);
 assert.equal(row.basePrice, 120);
 assert.equal(row.baseReplayPrice, 50);
 assert.equal(row.effectivePrice, 120);
 assert.equal(row.effectiveReplayPrice, 40);
-assert.equal(row.hasOverride, true);
-assert.equal(row.overrideReplayPrice, 40);
+// This fixture deliberately omits Mothership override metadata. The effective
+// values are still verifiable, but the client must not invent an override flag.
+assert.equal(row.hasOverride, false);
+assert.equal(row.overrideReplayPrice, null);
 console.log('PASS device price: sparse per-device readback verified against unchanged catalog and fleet');

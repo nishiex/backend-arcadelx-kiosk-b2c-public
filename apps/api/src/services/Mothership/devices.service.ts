@@ -26,12 +26,9 @@ import {
  *   - `GET  /api/v1/devices/{device_id}/prices`                  → 16 rows per device; some
  *     responses expose the device's current prices only as `base_price`/`base_replay_price`
  *
- * The per-device write contract was confirmed live on 2026-10-13, on one offline device:
- * `POST /api/v1/devices/{device_id}/games/{game_id}/price` persists a per-device override
- * only when the body uses `{ price, replay_price }`. The same request carrying
- * `{ override_price, override_replay_price }` answers 200 `{"status":"success"}` while
- * echoing the *existing* price and saving nothing — the keys were the whole defect, so a
- * "success" response is never trusted on its own.
+ * The per-device write contract is the Mothership launcher surface:
+ * `POST /api/v1/launcher/games` with `{ kiosk_id, game_id, price, replay_price }`.
+ * The launcher is also read back after a write, so a success response alone is never trusted.
  *
  * Price writes and resets use Mothership's device-scoped endpoints by default. A device
  * write is confirmed by re-reading the selected device and checking that the global catalog
@@ -42,7 +39,7 @@ import {
  * That endpoint replaces the whole device price map and is not the contract this product
  * uses: it cannot be scoped to one game, a wrong body can blank a device's prices, and it
  * hides the change from the per-game override semantics. Per-kiosk changes go through
- * `/devices/{id}/games/{game_id}/price`; fleet-wide changes go through the catalog. Reads
+ * `/launcher/games`; fleet-wide changes go through the catalog. Reads
  * (`.../prices`) and resets (`.../prices/reset`) are fine. Enforced by
  * `audits/pricing-endpoint-guard/check.cjs`.
  *
@@ -141,6 +138,18 @@ async function callMothership(
   }
 
   return payload;
+}
+
+/** Single kiosk/game write contract shared by direct, location and reconciliation flows. */
+async function postLauncherGamePrice(
+  deviceId: string,
+  gameId: string,
+  body: { price: number; replay_price?: number },
+): Promise<{ applies_at?: string | null; scheduled?: boolean } | null> {
+  return (await callMothership('/api/v1/launcher/games', {
+    method: 'POST',
+    body: { kiosk_id: deviceId, game_id: gameId, ...body },
+  })) as { applies_at?: string | null; scheduled?: boolean } | null;
 }
 
 export async function listDevices(): Promise<{ devices: DeviceView[]; lastUpdated: string | null }> {
@@ -764,10 +773,7 @@ async function setGameCatalogPrice(
     // the live kiosk price rather than the queue.
     await Promise.all(
       overridden.map((target) =>
-        callMothership(
-          `/api/v1/devices/${encodeURIComponent(target.deviceId)}/games/${encodeURIComponent(target.gameId)}/price`,
-          { method: 'POST', body: { price: input.price, replay_price: replayPrice } },
-        ),
+        postLauncherGamePrice(target.deviceId, target.gameId, { price: input.price, replay_price: replayPrice }),
       ),
     );
     await callMothership('/api/v1/schedule/run-now', { method: 'POST' });
@@ -934,17 +940,10 @@ export async function setLocationGamePrice(
         alreadyAtPrice.push(deviceId);
         continue;
       }
-      // Same body contract as the single-device write: `price` / `replay_price`. Mothership
-      // accepts the `override_*` keys with 200 and saves nothing.
-      await callMothership(
-        `/api/v1/devices/${encodeURIComponent(deviceId)}/games/${encodeURIComponent(row.gameId)}/price`,
-        {
-          method: 'POST',
-          body:
-            input.replay_price === undefined
-              ? { price: input.price }
-              : { price: input.price, replay_price: replayPrice },
-        },
+      await postLauncherGamePrice(deviceId, row.gameId,
+        input.replay_price === undefined
+          ? { price: input.price }
+          : { price: input.price, replay_price: replayPrice },
       );
       written.push({ deviceId, gameId: row.gameId, replayPrice });
     } catch (error) {
@@ -1053,10 +1052,7 @@ export async function setDeviceGamePrice(
     body.replay_price = input.replay_price;
   }
 
-  const writeResponse = (await callMothership(
-    `/api/v1/devices/${encodeURIComponent(deviceId)}/games/${encodeURIComponent(gameBefore.gameId)}/price`,
-    { method: 'POST', body },
-  )) as { applies_at?: string | null; scheduled?: boolean } | null;
+  const writeResponse = await postLauncherGamePrice(deviceId, gameBefore.gameId, body);
 
   const [devicesAfter, catalogAfter] = await Promise.all([
     listDevices(),

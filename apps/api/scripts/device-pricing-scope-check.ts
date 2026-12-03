@@ -18,8 +18,8 @@ delete process.env.MOTHERSHIP_TRANSACTION_API_URL;
 type Call = { url: string; method: string; body?: string };
 const calls: Call[] = [];
 
-// Mock Mothership state. The live per-device price endpoint persists an override when the
-// body uses `{ price, replay_price }` (confirmed 2026-10-13). `deviceOverridePersists =
+// Mock Mothership state. The launcher POST price contract persists an override when the
+// body uses `{ kiosk_id, game_id, price, replay_price }`. `deviceOverridePersists =
 // false` reproduces the regression this service must still catch -- a write that is accepted
 // and persisted by nobody -- while `true` mirrors the confirmed live contract.
 let deviceOverridePersists = false;
@@ -62,15 +62,17 @@ function deviceState(id: DeviceId): Map<string, GameState> {
 function priceRow(id: DeviceId) {
   const game = deviceState(id).get(GAME_ID);
   assert.ok(game, "mock game state is missing");
+  const catalog = catalogGames.get(GAME_ID);
+  assert.ok(catalog, "mock catalog state is missing");
   const overridePrice = game.overridePrice;
   const overrideReplayPrice = game.overrideReplayPrice;
   return {
-    base_price: game.basePrice,
-    base_replay_price: game.baseReplayPrice,
+    base_price: catalog.price,
+    base_replay_price: catalog.replayPrice,
     display_name: GAME_ID,
-    effective_price: overridePrice !== null ? overridePrice : game.basePrice,
+    effective_price: overridePrice !== null ? overridePrice : catalog.price,
     effective_replay_price:
-      overridePrice !== null && overrideReplayPrice !== null ? overrideReplayPrice : game.baseReplayPrice,
+      overridePrice !== null && overrideReplayPrice !== null ? overrideReplayPrice : catalog.replayPrice,
     game_id: GAME_ID,
     has_override: overridePrice !== null ? 1 : 0,
     override_price: overridePrice,
@@ -126,11 +128,11 @@ globalThis.fetch = async (input, init) => {
   }
 
   if (method === "POST") {
-    const deviceWrite = /^\/api\/v1\/devices\/([^/]+)\/games\/(.+)\/price$/.exec(path);
-    if (deviceWrite) {
-      const game = deviceState(deviceWrite[1] as DeviceId).get(GAME_ID);
+    if (path === '/api/v1/launcher/games') {
+      const body = JSON.parse(bodyText ?? "{}") as { kiosk_id?: string; game_id?: string; price?: number; replay_price?: number };
+      const game = deviceState(body.kiosk_id as DeviceId).get(GAME_ID);
       assert.ok(game, "mock game state is missing");
-      const body = JSON.parse(bodyText ?? "{}") as { price?: number; replay_price?: number };
+      assert.equal(body.game_id, GAME_ID);
       if (deviceOverridePersists) {
         if (typeof body.price === "number") game.overridePrice = body.price;
         if (typeof body.replay_price === "number") game.overrideReplayPrice = body.replay_price;
@@ -173,9 +175,11 @@ try {
   assert.match(deviceFailure.message, /did not confirm a device price override/);
   assert.match(deviceFailure.message, /no price change was verified/);
   assert.equal((deviceFailure.errors as { targetVerified?: boolean } | null)?.targetVerified, false);
-  const deviceWrites = calls.filter((call) => call.method === "POST" && call.url.includes("/devices/"));
-  assert.equal(deviceWrites.length, 1, "the device override endpoint is attempted exactly once");
+  const deviceWrites = calls.filter((call) => call.method === "POST" && new URL(call.url).pathname === '/api/v1/launcher/games');
+  assert.equal(deviceWrites.length, 1, "the launcher price endpoint is attempted exactly once");
   assert.deepEqual(JSON.parse(deviceWrites[0]?.body ?? "{}"), {
+    kiosk_id: "D1",
+    game_id: GAME_ID,
     price: 150,
     replay_price: 60,
   });
@@ -261,10 +265,9 @@ try {
   assert.equal(deviceState("D1").get(GAME_ID)?.overridePrice, 120);
   assert.equal(deviceState("D1").get(GAME_ID)?.overrideReplayPrice, 55);
   assert.equal(deviceState("D2").get(GAME_ID)?.overridePrice, null, "kiosks without an override are not written");
-  const reconciledWrites = calls.filter((call) => call.method === "POST" && call.url.includes("/devices/"));
+  const reconciledWrites = calls.filter((call) => call.method === "POST" && new URL(call.url).pathname === '/api/v1/launcher/games');
   assert.equal(reconciledWrites.length, 1, "only the overridden kiosk receives a device write");
-  assert.match(reconciledWrites[0]?.url ?? "", /\/devices\/D1\/games\//);
-  assert.deepEqual(JSON.parse(reconciledWrites[0]?.body ?? "{}"), { price: 120, replay_price: 55 });
+  assert.deepEqual(JSON.parse(reconciledWrites[0]?.body ?? "{}"), { kiosk_id: 'D1', game_id: GAME_ID, price: 120, replay_price: 55 });
   console.log("PASS catalog scope: an overridden kiosk is converged to the catalog price and verified");
 } finally {
   globalThis.fetch = originalFetch;
