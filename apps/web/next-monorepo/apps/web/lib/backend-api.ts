@@ -712,8 +712,9 @@ export type RevenueSplits = {
   range: { from: string | null; to: string | null };
   reconciliation: {
     ledgerGross: number;
-    allocatedGross: number;
-    unallocatedGross: number;
+    ledgerNet: number;
+    allocatedNet: number;
+    unallocatedNet: number;
     difference: number;
   };
   parties: Array<{ organizationId: string; name: string; type: string; share: number }>;

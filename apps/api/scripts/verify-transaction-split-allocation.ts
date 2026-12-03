@@ -35,13 +35,13 @@ const agreement = (id: string, parentOrg: typeof company, childOrg: typeof distr
   childOrgId: childOrg.id,
   parentOrg,
   childOrg,
-  parentSharePct: 60,
-  childSharePct: 40,
+  parentSharePct: 40,
+  childSharePct: 60,
   effectiveFrom,
   effectiveTo: null,
 });
 const context = (kioskAssignments: any[], agreements: any[]) => ({
-  gstRate: 0,
+  gstRate: 0.18,
   pgRate: 0.025,
   kioskAssignments,
   agreements,
@@ -65,20 +65,22 @@ const assertResolved = (split: ReturnType<typeof computeTransactionSplit>, expec
 
 // A005 regression: both historical November payments predate the agreement and stay Company-owned.
 assertResolved(computeTransactionSplit(tx(35, new Date('2026-11-24T07:35:37.000Z')), context([companyAssignment], [companyDistributor])), {
-  companyShare: '35', distributorShare: '0', partnerShare: '0', distributorAgreementId: null, partnerAgreementId: null,
+  companyShare: '27.83', distributorShare: '0', partnerShare: '0', distributorAgreementId: null, partnerAgreementId: null,
 });
 assertResolved(computeTransactionSplit(tx(1000, beforeAgreement), context([companyAssignment], [companyDistributor])), {
-  companyShare: '1000', distributorShare: '0', partnerShare: '0', distributorAgreementId: null, partnerAgreementId: null,
+  companyShare: '795', distributorShare: '0', partnerShare: '0', distributorAgreementId: null, partnerAgreementId: null,
 });
 
-// A payment during the direct Distributor assignment uses the active 60/40 Company-Distributor agreement.
+// A payment during the direct Distributor assignment deducts GST/gateway first,
+// then uses the active 40/60 Company-Distributor agreement on the net amount.
 assertResolved(computeTransactionSplit(tx(100, duringDistributorAssignment), context([expertwiseAssignment], [companyDistributor])), {
-  companyShare: '60', distributorShare: '40', partnerShare: '0', distributorAgreementId: 'agreement-company-distributor', partnerAgreementId: null,
+  companyShare: '31.8', distributorShare: '47.7', partnerShare: '0', distributorAgreementId: 'agreement-company-distributor', partnerAgreementId: null,
 });
 
-// A payment after the Partner assignment uses both agreements: 60% Company, then 60/40 of the remainder.
+// A payment after the Partner assignment uses both net agreements: 40% Company,
+// then 40/60 of the Distributor remainder.
 assertResolved(computeTransactionSplit(tx(100, afterPartnerAssignment), context([partnerAssignment], [companyDistributor, distributorPartner])), {
-  companyShare: '60', distributorShare: '24', partnerShare: '16', distributorAgreementId: 'agreement-company-distributor', partnerAgreementId: 'agreement-distributor-partner',
+  companyShare: '31.8', distributorShare: '19.08', partnerShare: '28.62', distributorAgreementId: 'agreement-company-distributor', partnerAgreementId: 'agreement-distributor-partner',
 });
 
 // Missing historical agreement is never finalized as a payout.

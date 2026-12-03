@@ -4,10 +4,11 @@ import { ApiError } from '../../utils/ApiError';
 const db = prisma as any;
 
 /**
- * Rounds a number to exactly two decimal places using EPSILON to avoid floating-point drift.
+ * Rounds a number to exactly two decimal places. The tolerance handles binary values
+ * such as 27.824999999999996 that are mathematically an exact half-paise.
  */
 export const round2 = (num: number): number => {
-  return Math.round((num + Number.EPSILON) * 100) / 100;
+  return Math.round((num + Math.sign(num || 1) * 1e-9) * 100) / 100;
 };
 
 /**
@@ -126,11 +127,15 @@ export const computeTransactionSplit = (
     };
   }
 
-  // 1. Calculate Base Deductions. Agreement shares are allocated from gross;
-  // GST and payment-gateway fees remain separate reporting deductions.
+  // 1. Calculate Base Deductions. Agreements divide the amount that remains
+  // after GST and the payment-gateway fee; neither deduction belongs to a
+  // network party.
   const txGst = round2(txGross * context.gstRate);
   const txPgFee = round2(txGross * context.pgRate);
-  const txNet = round2(txGross - txGst - txPgFee);
+  // Round the net from the unrounded rate calculation. Rounding GST and gateway
+  // independently first can otherwise lose a paise (for example ₹35 × 79.5%).
+  const txNet = round2(txGross * (1 - context.gstRate - context.pgRate));
+  const allocationBase = txNet;
 
   // Helper to construct an UNRESOLVED payload while preserving independent base deduction calculations
   const buildUnresolved = (
@@ -213,7 +218,7 @@ export const computeTransactionSplit = (
   // 3. Resolve Network Agreement Chain (handling ACTIVE and TERMINATED valid agreements)
   if (assignedOrg.type === 'COMPANY') {
     // Machine assigned directly to Company
-    txCompanyShare = txGross;
+    txCompanyShare = allocationBase;
     txDistShare = 0;
     txPartnerShare = 0;
   } else if (assignedOrg.type === 'DISTRIBUTOR') {
@@ -250,8 +255,8 @@ export const computeTransactionSplit = (
       );
     }
     const alpha = Number(distAgreement.parentSharePct) / 100;
-    txCompanyShare = round2(txGross * alpha);
-    txDistShare = round2(txGross - txCompanyShare);
+    txCompanyShare = round2(allocationBase * alpha);
+    txDistShare = round2(allocationBase - txCompanyShare);
     txPartnerShare = 0;
     distributorAgreementId = distAgreement.id;
   } else if (assignedOrg.type === 'PARTNER') {
@@ -291,8 +296,8 @@ export const computeTransactionSplit = (
     if (parentType === 'COMPANY') {
       // Case B: Company -> Partner
       const alpha = Number(validAgreement.parentSharePct) / 100;
-      txCompanyShare = round2(txGross * alpha);
-      txPartnerShare = round2(txGross - txCompanyShare);
+      txCompanyShare = round2(allocationBase * alpha);
+      txPartnerShare = round2(allocationBase - txCompanyShare);
       txDistShare = 0;
       partnerAgreementId = validAgreement.id;
     } else if (parentType === 'DISTRIBUTOR') {
@@ -341,8 +346,8 @@ export const computeTransactionSplit = (
       const alpha = Number(distAgreement.parentSharePct) / 100;
       const beta = Number(validAgreement.parentSharePct) / 100;
 
-      txCompanyShare = round2(txGross * alpha);
-      const remainingNetworkShare = round2(txGross - txCompanyShare);
+      txCompanyShare = round2(allocationBase * alpha);
+      const remainingNetworkShare = round2(allocationBase - txCompanyShare);
       txDistShare = round2(remainingNetworkShare * beta);
       txPartnerShare = round2(remainingNetworkShare - txDistShare);
 
@@ -365,11 +370,11 @@ export const computeTransactionSplit = (
 
   const allocationTotal = round2(txCompanyShare + txDistShare + txPartnerShare);
   if (
-    allocationTotal !== round2(txGross)
+    allocationTotal !== allocationBase
     || [txCompanyShare, txDistShare, txPartnerShare].some((share) => share < 0)
   ) {
     return buildUnresolved(
-      `Gross allocation does not reconcile for transaction ${tx.id}: expected ${round2(txGross)}, got ${allocationTotal}`,
+      `Net allocation does not reconcile for transaction ${tx.id}: expected ${allocationBase}, got ${allocationTotal}`,
       false,
       {
         kioskAssignmentId: assignment.id,

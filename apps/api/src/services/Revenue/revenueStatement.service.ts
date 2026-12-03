@@ -49,143 +49,85 @@ export async function processRevenueStatement(
       const tdsRate = new Prisma.Decimal(settings?.tdsPercentage ?? 2).div(100);
       if (gstRate.plus(pgRate).gt(1))
         throw new Error("GST and gateway deductions exceed revenue");
-      const agreements = await tx.agreement.findMany({
+      // TransactionSplit is the immutable, timestamp-resolved allocation ledger.
+      // Statements must never reconstruct historical ownership from today's kiosk
+      // assignment or agreement configuration: that changes past payouts whenever a
+      // kiosk moves or an agreement is amended.
+      const agreementIds = await tx.agreement.findMany({
         where: {
           status: { in: ["ACTIVE", "TERMINATED"] },
-          effectiveFrom: { lt: end },
-          OR: [{ effectiveTo: null }, { effectiveTo: { gt: start } }],
+          OR: [{ parentOrgId: org.id }, { childOrgId: org.id }],
         },
-        include: { parentOrg: { select: { type: true } } },
+        select: { id: true, parentOrg: { select: { type: true } } },
       });
-      const at = (child: string, date: Date) => {
-        const matches = agreements.filter(
-          (a) =>
-            a.childOrgId === child &&
-            a.effectiveFrom <= date &&
-            (!a.effectiveTo || date < a.effectiveTo),
-        );
-        if (matches.length !== 1)
-          throw new Error(
-            "Missing or overlapping historical revenue agreement",
-          );
-        return matches[0]!;
-      };
-      const children =
-        org.type === "DISTRIBUTOR"
-          ? agreements
-              .filter((a) => a.parentOrgId === org.id)
-              .map((a) => a.childOrgId)
-          : [];
-      const assignments = await tx.kioskAssignment.findMany({
+      const networkAgreementIds = agreementIds.map((agreement) => agreement.id);
+      const scope = org.type === "DISTRIBUTOR"
+        ? {
+            OR: [
+              { kioskAssignment: { is: { organizationId: org.id } } },
+              { distributorAgreementId: { in: networkAgreementIds } },
+              { partnerAgreementId: { in: networkAgreementIds } },
+            ],
+          }
+        : {
+            OR: [
+              { kioskAssignment: { is: { organizationId: org.id } } },
+              { partnerAgreementId: { in: networkAgreementIds } },
+            ],
+          };
+      const splits = await tx.transactionSplit.findMany({
         where: {
-          organizationId: { in: [org.id, ...children] },
-          assignedFrom: { lt: end },
-          OR: [{ assignedTo: null }, { assignedTo: { gt: start } }],
+          ...scope,
+          status: "RESOLVED",
+          businessDate: { gte: start, lt: end },
         },
-        include: {
-          organization: { select: { type: true } },
-          kiosk: {
-            select: {
-              machineCode: true,
-              transactions: {
-                where: { occurredAt: { gte: start, lt: end } },
-                select: {
-                  id: true,
-                  amount: true,
-                  currency: true,
-                  occurredAt: true,
-                },
-              },
-            },
-          },
+        select: {
+          grossAmount: true,
+          gstAmount: true,
+          pgFeeAmount: true,
+          netAmount: true,
+          companyShare: true,
+          companyRetainedShare: true,
+          distributorShare: true,
+          partnerShare: true,
+          transaction: { select: { kiosk: { select: { machineCode: true } } } },
+          distributorAgreement: { select: { parentOrg: { select: { type: true } } } },
+          partnerAgreement: { select: { parentOrg: { select: { type: true } } } },
         },
       });
       const rows = new Map<string, RevenueRow>();
-      const seen = new Set<string>();
       const money = (value: Prisma.Decimal) => value.toDecimalPlaces(2);
       let parentOrgType: "COMPANY" | "DISTRIBUTOR" | undefined;
-      for (const assignment of assignments) {
-        for (const payment of assignment.kiosk.transactions) {
-          if (
-            payment.occurredAt < assignment.assignedFrom ||
-            (assignment.assignedTo &&
-              payment.occurredAt >= assignment.assignedTo)
-          )
-            continue;
-          const agreement = at(assignment.organizationId, payment.occurredAt);
-          if (
-            org.type === "DISTRIBUTOR" &&
-            assignment.organizationId !== org.id &&
-            agreement.parentOrgId !== org.id
-          )
-            continue;
-          if (seen.has(payment.id))
-            throw new Error("Overlapping kiosk assignment history");
-          seen.add(payment.id);
-          if (payment.currency !== "INR" || payment.amount.lt(0))
-            throw new Error("Unsupported currency or negative revenue");
-          const gross = payment.amount,
-            gst = money(gross.mul(gstRate)),
-            pgFee = money(gross.mul(pgRate));
-          const net = gross.minus(gst).minus(pgFee);
-          let companyShare = new Prisma.Decimal(0),
-            distributorShare = new Prisma.Decimal(0),
-            partnerShare = new Prisma.Decimal(0);
-          if (assignment.organization.type === "DISTRIBUTOR") {
-            if (agreement.parentOrg.type !== "COMPANY")
-              throw new Error("Invalid Distributor agreement");
-            companyShare = money(gross.mul(agreement.parentSharePct).div(100));
-            distributorShare = gross.minus(companyShare);
-          } else if (assignment.organization.type === "PARTNER") {
-            if (agreement.parentOrg.type === "COMPANY") {
-              companyShare = money(gross.mul(agreement.parentSharePct).div(100));
-              partnerShare = gross.minus(companyShare);
-              parentOrgType = "COMPANY";
-            } else if (agreement.parentOrg.type === "DISTRIBUTOR") {
-              const upstream = at(agreement.parentOrgId, payment.occurredAt);
-              if (upstream.parentOrg.type !== "COMPANY")
-                throw new Error("Invalid upstream agreement");
-              companyShare = money(gross.mul(upstream.parentSharePct).div(100));
-              distributorShare = money(
-                gross.minus(companyShare).mul(agreement.parentSharePct).div(100),
-              );
-              partnerShare = gross.minus(companyShare).minus(distributorShare);
-              parentOrgType = "DISTRIBUTOR";
-            } else throw new Error("Invalid Partner agreement");
-          }
-          const share =
-            org.type === "PARTNER" ? partnerShare : distributorShare;
-          const tds = money(share.mul(tdsRate)),
-            finalPayout = share.minus(tds);
-          const amounts = {
-            gross,
-            gst,
-            pgFee,
-            net,
-            companyShare,
-            distributorShare,
-            partnerShare,
-            tds,
-            finalPayout,
-          };
-          const code = assignment.kiosk.machineCode;
-          const row = rows.get(code) ?? {
-            machineCode: code,
-            gross: 0,
-            gst: 0,
-            pgFee: 0,
-            net: 0,
-            companyShare: 0,
-            distributorShare: 0,
-            partnerShare: 0,
-            tds: 0,
-            finalPayout: 0,
-          };
-          for (const key of Object.keys(amounts) as (keyof typeof amounts)[])
-            row[key] = new Prisma.Decimal(row[key])
-              .plus(amounts[key])
-              .toNumber();
-          rows.set(code, row);
+      for (const split of splits) {
+        const companyShare = split.companyRetainedShare ?? split.companyShare ?? new Prisma.Decimal(0);
+        const distributorShare = split.distributorShare ?? new Prisma.Decimal(0);
+        const partnerShare = split.partnerShare ?? new Prisma.Decimal(0);
+        const share = org.type === "PARTNER" ? partnerShare : distributorShare;
+        const tds = money(share.mul(tdsRate));
+        const amounts = {
+          gross: split.grossAmount,
+          gst: split.gstAmount ?? new Prisma.Decimal(0),
+          pgFee: split.pgFeeAmount ?? new Prisma.Decimal(0),
+          net: split.netAmount ?? split.grossAmount,
+          companyShare,
+          distributorShare,
+          partnerShare,
+          tds,
+          finalPayout: share.minus(tds),
+        };
+        const code = split.transaction.kiosk.machineCode;
+        const row = rows.get(code) ?? {
+          machineCode: code,
+          gross: 0, gst: 0, pgFee: 0, net: 0,
+          companyShare: 0, distributorShare: 0, partnerShare: 0,
+          tds: 0, finalPayout: 0,
+        };
+        for (const key of Object.keys(amounts) as (keyof typeof amounts)[])
+          row[key] = new Prisma.Decimal(row[key]).plus(amounts[key]).toNumber();
+        rows.set(code, row);
+        const parentType = split.partnerAgreement?.parentOrg.type ?? split.distributorAgreement?.parentOrg.type;
+        if (parentType === "COMPANY" || parentType === "DISTRIBUTOR") {
+          parentOrgType = parentType;
         }
       }
       if (!rows.size) return null;

@@ -329,6 +329,7 @@ export const getRevenueSplits = asyncHandler(async (req, res) => {
     // the agreement table can be reconciled against the ledger instead of hiding it.
     if (split.status !== 'RESOLVED') {
       unallocated.gross = unallocated.gross.plus(split.grossAmount);
+      unallocated.net = unallocated.net.plus(split.netAmount ?? 0);
       unallocated.transactions += 1;
       continue;
     }
@@ -410,6 +411,7 @@ export const getRevenueSplits = asyncHandler(async (req, res) => {
 
   const typeOrder: Record<string, number> = { COMPANY: 0, DISTRIBUTOR: 1, PARTNER: 2 };
   const ledgerGross = totals.gross.plus(unallocated.gross);
+  const ledgerNet = totals.net.plus(unallocated.net);
   const result = {
     period,
     organizationType: orgType,
@@ -425,9 +427,10 @@ export const getRevenueSplits = asyncHandler(async (req, res) => {
     unresolvedCount: unallocated.transactions,
     reconciliation: {
       ledgerGross: ledgerGross.toDecimalPlaces(2).toNumber(),
-      allocatedGross: totals.gross.toDecimalPlaces(2).toNumber(),
-      unallocatedGross: unallocated.gross.toDecimalPlaces(2).toNumber(),
-      difference: ledgerGross.minus(totals.gross).minus(unallocated.gross).toDecimalPlaces(2).toNumber(),
+      ledgerNet: ledgerNet.toDecimalPlaces(2).toNumber(),
+      allocatedNet: totals.net.toDecimalPlaces(2).toNumber(),
+      unallocatedNet: unallocated.net.toDecimalPlaces(2).toNumber(),
+      difference: ledgerNet.minus(totals.net).minus(unallocated.net).toDecimalPlaces(2).toNumber(),
     },
     totals: splitMoneyNumbers(totals),
     parties: [...parties.values()]
