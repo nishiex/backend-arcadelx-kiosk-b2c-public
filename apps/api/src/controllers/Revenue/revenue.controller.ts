@@ -13,6 +13,20 @@ import { mothershipPaymentsCsv, mothershipPaymentsPdf, type MothershipPaymentExp
 
 let revenueSyncInFlight: Promise<{ devices: Awaited<ReturnType<typeof syncDevices>> | null; transactions: Awaited<ReturnType<typeof syncRevenueData>>; splits: Awaited<ReturnType<typeof calculatePendingTransactionSplits>> }> | null = null;
 
+async function agreementScopedSplitWhere(orgId: string, orgType: string): Promise<Prisma.TransactionSplitWhereInput> {
+  if (orgType === 'COMPANY') return {};
+  const agreements = await prisma.agreement.findMany({
+    where: orgType === 'DISTRIBUTOR'
+      ? { status: { in: ['ACTIVE', 'TERMINATED'] }, OR: [{ parentOrgId: orgId }, { childOrgId: orgId }] }
+      : { childOrgId: orgId, status: { in: ['ACTIVE', 'TERMINATED'] } },
+    select: { id: true },
+  });
+  const agreementIds = agreements.map((agreement) => agreement.id);
+  return orgType === 'DISTRIBUTOR'
+    ? { OR: [{ kioskAssignment: { is: { organizationId: orgId } } }, { distributorAgreementId: { in: agreementIds } }, { partnerAgreementId: { in: agreementIds } }] }
+    : { OR: [{ kioskAssignment: { is: { organizationId: orgId } } }, { partnerAgreementId: { in: agreementIds } }] };
+}
+
 async function enrichPaymentExportRows(payments: Awaited<ReturnType<typeof getMothershipPayments>>['payments']): Promise<MothershipPaymentExportRow[]> {
   const identifiers = [...new Set(payments.map((payment) => payment.device_id).filter(Boolean))];
   const baseRows = payments.map((payment) => ({ ...payment, payment_date: payment.created_at.slice(0, 10), distributor_name: null, partner_name: null }));
@@ -106,9 +120,12 @@ export const getMachineWiseRevenue = asyncHandler(async (req, res) => {
     const parent = assignment.organization.childAgreements.find(a => a.parentOrg.type === 'DISTRIBUTOR' && a.effectiveFrom <= displayDate && (!a.effectiveTo || displayDate < a.effectiveTo));
     const row = rows.get(code) ?? { machineCode: code, location: assignment.kiosk.location || '-', distributor: assignment.organization.type === 'DISTRIBUTOR' ? assignment.organization.name : parent?.parentOrg.name ?? '-', partner: assignment.organization.type === 'PARTNER' ? assignment.organization.name : '-', deployedPartner: assignment.organization.type === 'PARTNER' ? assignment.organization.name : '-', today: 0, thisMonth: 0, totalRevenue: 0 };
     for (const payment of assignment.kiosk.transactions) {
+      // Company gross is the raw payment ledger. Distributor and Partner gross
+      // must come from the persisted agreement snapshot below: using today's
+      // assignment here loses valid historical (and retroactively resolved) splits.
+      if (orgType !== 'COMPANY') continue;
       const date = payment.occurredAt;
       if (date < assignment.assignedFrom || (assignment.assignedTo && date >= assignment.assignedTo)) continue;
-      if (orgType === 'DISTRIBUTOR' && assignment.organizationId !== orgId && !agreements.some(a => a.childOrgId === assignment.organizationId && a.effectiveFrom <= date && (!a.effectiveTo || date < a.effectiveTo))) continue;
       if (seen.has(payment.id)) throw new ApiError(409, 'Overlapping kiosk assignment history');
       if (payment.currency !== 'INR') throw new ApiError(409, 'Revenue reporting requires INR transactions');
       seen.add(payment.id);
@@ -117,6 +134,35 @@ export const getMachineWiseRevenue = asyncHandler(async (req, res) => {
       if (date >= today) row.today = new Prisma.Decimal(row.today).plus(payment.amount).toNumber();
     }
     rows.set(code, row);
+  }
+
+  if (orgType !== 'COMPANY') {
+    const scopeWhere = await agreementScopedSplitWhere(orgId, orgType);
+    const splits = await prisma.transactionSplit.findMany({
+      where: { status: 'RESOLVED', ...scopeWhere, transaction: { is: { occurredAt: { lte: now }, currency: 'INR' } } },
+      select: {
+        transaction: { select: { id: true, amount: true, occurredAt: true, kiosk: { select: { machineCode: true, location: true } } } },
+        kioskAssignment: { select: { organization: { select: { name: true, type: true } } } },
+        distributorAgreement: { select: { parentOrg: { select: { name: true, type: true } }, childOrg: { select: { name: true, type: true } } } },
+        partnerAgreement: { select: { parentOrg: { select: { name: true, type: true } }, childOrg: { select: { name: true, type: true } } } },
+      },
+    });
+    for (const split of splits) {
+      const payment = split.transaction, code = payment.kiosk.machineCode;
+      if (seen.has(payment.id)) continue;
+      seen.add(payment.id);
+      const distributor = split.distributorAgreement?.childOrg.type === 'DISTRIBUTOR'
+        ? split.distributorAgreement.childOrg.name
+        : split.distributorAgreement?.parentOrg.type === 'DISTRIBUTOR' ? split.distributorAgreement.parentOrg.name : '-';
+      const partner = split.partnerAgreement?.childOrg.type === 'PARTNER'
+        ? split.partnerAgreement.childOrg.name
+        : split.kioskAssignment?.organization.type === 'PARTNER' ? split.kioskAssignment.organization.name : '-';
+      const row = rows.get(code) ?? { machineCode: code, location: payment.kiosk.location || '-', distributor, partner, deployedPartner: partner, today: 0, thisMonth: 0, totalRevenue: 0 };
+      row.totalRevenue = new Prisma.Decimal(row.totalRevenue).plus(payment.amount).toNumber();
+      if (payment.occurredAt >= monthStart) row.thisMonth = new Prisma.Decimal(row.thisMonth).plus(payment.amount).toNumber();
+      if (payment.occurredAt >= today) row.today = new Prisma.Decimal(row.today).plus(payment.amount).toNumber();
+      rows.set(code, row);
+    }
   }
   res.json(new ApiResponse(200, { kiosks: [...rows.values()] }, 'Machine-wise revenue fetched successfully'));
 });
@@ -461,12 +507,30 @@ export const getRevenueSeries = asyncHandler(async (req, res) => {
   const now = new Date();
   const bucket = sqlBucket(range);
   const from = rangeFilterStart(range, now);
-  // Same scoping as machine-wise: a Distributor also covers its Partner children
-  // while the governing agreement is in force.
-  const agreements = orgType === 'DISTRIBUTOR' ? await prisma.agreement.findMany({ where: { parentOrgId: orgId, status: { in: ['ACTIVE', 'TERMINATED'] } }, select: { childOrgId: true, effectiveFrom: true, effectiveTo: true } }) : [];
-  const orgIds = [orgId, ...agreements.map(a => a.childOrgId)];
+  // Company trend reads raw payments. Distributor/Partner trend reads the same
+  // historical agreement snapshot as the split ledger, so a later kiosk move
+  // cannot erase revenue already allocated to their agreement.
+  if (orgType !== 'COMPANY') {
+    const scopeWhere = await agreementScopedSplitWhere(orgId, orgType);
+    const splits = await prisma.transactionSplit.findMany({
+      where: { status: 'RESOLVED', ...scopeWhere, transaction: { is: { occurredAt: { gte: from, lte: now }, currency: 'INR' } } },
+      select: { transaction: { select: { amount: true, occurredAt: true } } },
+    });
+    const totals = new Map<string, number>();
+    for (const split of splits) {
+      const key = bucketKey(split.transaction.occurredAt, bucket);
+      totals.set(key, new Prisma.Decimal(totals.get(key) ?? 0).plus(split.transaction.amount).toNumber());
+    }
+    const points = rangeBuckets(range, now).map(start => {
+      const key = start.toISOString().slice(0, 10);
+      return { key, label: bucketLabel(start, bucket), revenue: totals.get(key) ?? 0 };
+    });
+    const total = points.reduce((sum, point) => new Prisma.Decimal(sum).plus(point.revenue).toNumber(), 0);
+    return res.json(new ApiResponse(200, { range, granularity: RANGE_CONFIG[range].granularity, bucket, currency: 'INR', total, points }, 'Revenue series fetched successfully'));
+  }
+
   const assignments = await prisma.kioskAssignment.findMany({
-    where: orgType === 'COMPANY' ? {} : { organizationId: { in: orgIds } },
+    where: {},
     select: { organizationId: true, assignedFrom: true, assignedTo: true, kiosk: { select: { transactions: { where: { occurredAt: { gte: from, lte: now } }, select: { id: true, amount: true, currency: true, occurredAt: true } } } } },
     orderBy: [{ assignedFrom: 'desc' }, { id: 'asc' }],
   });
@@ -476,8 +540,6 @@ export const getRevenueSeries = asyncHandler(async (req, res) => {
       const date = payment.occurredAt;
       // The payment must belong to this organization's assignment window...
       if (date < assignment.assignedFrom || (assignment.assignedTo && date >= assignment.assignedTo)) continue;
-      // ...and, for a Distributor, to its own organization or a governed Partner.
-      if (orgType === 'DISTRIBUTOR' && assignment.organizationId !== orgId && !agreements.some(a => a.childOrgId === assignment.organizationId && a.effectiveFrom <= date && (!a.effectiveTo || date < a.effectiveTo))) continue;
       if (seen.has(payment.id)) throw new ApiError(409, 'Overlapping kiosk assignment history');
       if (payment.currency !== 'INR') throw new ApiError(409, 'Revenue reporting requires INR transactions');
       seen.add(payment.id);
