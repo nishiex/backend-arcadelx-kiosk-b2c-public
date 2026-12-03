@@ -14,7 +14,12 @@ pipeline {
         stage('Prepare environment') {
             steps {
                 withCredentials([file(credentialsId: 'arcadelx-env', variable: 'APP_ENV_FILE')]) {
-                    sh 'install -m 600 "$APP_ENV_FILE" .env'
+                    sh '''
+                        install -m 600 "$APP_ENV_FILE" .env
+                        # The public HTTPS domain reserves /api for Mothership.
+                        # Keep the ArcadeLX API on its own same-origin prefix.
+                        printf '\nAPI_PUBLIC_PREFIX=/arcadelx-backend/api\nNEXT_PUBLIC_ARCADELX_API_PREFIX=/arcadelx-backend/api\n' >> .env
+                    '''
                 }
                 sh 'docker compose config -q'
             }
