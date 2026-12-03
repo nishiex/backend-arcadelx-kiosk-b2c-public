@@ -374,7 +374,11 @@ export async function fetchOrderRequestSuppliers(organizationId: string, orgType
 }
 
 export async function fetchPendingMembers(page = 1, limit = 10): Promise<PendingMembersResponse> {
-  const res = await apiFetch(`/api/members/requests?page=${page}&limit=${limit}`, { credentials: 'include' });
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+  const res = await apiFetch(`/api/members/requests?${params}`, {
+    credentials: 'include',
+    cache: 'no-store',
+  });
   return handleRes<PendingMembersResponse>(res);
 }
 
@@ -1045,7 +1049,7 @@ export async function handleJoinRequest(
   action: 'APPROVE' | 'REJECT',
   role?: ManageableRole
 ): Promise<void> {
-  const res = await apiFetch(`/api/members/requests/${membershipId}`, {
+  const res = await apiFetch(`/api/members/requests/${encodeURIComponent(membershipId)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',

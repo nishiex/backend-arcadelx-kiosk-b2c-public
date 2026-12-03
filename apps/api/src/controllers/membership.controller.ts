@@ -76,6 +76,7 @@ export const getPendingRequests = asyncHandler(async (req: Request, res: Respons
     })
   ], { isolationLevel: 'RepeatableRead' });
 
+  res.setHeader('Cache-Control', 'no-store');
   res.status(200).json(new ApiResponse(200, { 
     data: requests, 
     meta: { total, page, limit, totalPages: Math.ceil(total / limit) } 
