@@ -28,14 +28,14 @@ const me = () => ({ id: 'test-user', name: 'Test User', email: 'test@example.inv
 const calls: { route: string; body: Record<string, string> }[] = []
 const redirects: string[] = []
 const router = { bfcacheId: 'test', back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace(url: string) { redirects.push(url) }, prefetch: async () => {} }
-let joinStatus = 'ACTIVE'
+let joinStatus = 'PENDING'
 globalThis.fetch = async (input, init) => {
   const route = new URL(String(input), 'http://localhost').pathname
   if (route === '/api/auth/me') return Response.json({ data: { user: me() } })
   const body = JSON.parse(String(init?.body || '{}'))
   calls.push({ route, body })
   if (route === '/api/members/generateInviteCode') return Response.json({ data: { inviteCode: 'S.AbCdEf12', role: body.role, expiresAt: '2026-10-12T00:00:00Z' } })
-  if (route === '/api/auth/join') return Response.json({ data: { membership: { status: joinStatus, role: joinStatus === 'ACTIVE' ? 'STAFF' : null } } }, { status: 201 })
+  if (route === '/api/auth/join') return Response.json({ data: { membership: { status: joinStatus, role: 'STAFF' } } }, { status: 201 })
   throw new Error('Unexpected API request: ' + route)
 }
 const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -76,7 +76,7 @@ try {
     assert.equal(button('Generate Invite Code'), undefined)
   }
   console.log('PASS Settings role options, Company authorization, generation payload and internal registration link')
-  for (const result of ['ACTIVE', 'PENDING']) {
+  for (const result of ['PENDING']) {
     joinStatus = result
     qc.setQueryData(['orders', 'old-user'], ['private old data'])
     await render(<JoinForm key={result} />)

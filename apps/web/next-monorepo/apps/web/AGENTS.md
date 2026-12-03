@@ -345,8 +345,9 @@ the root `audits/revenue/README.md` for verification and deployment limitations.
 Settings uses `CompanyInviteCodeDialog` with `purpose="members"`. Active Company
 OWNER/ADMIN select the invitation's role; ADMIN cannot invite another ADMIN.
 The default dialog purpose remains Distributor registration. Internal invitations
-link to the existing `/join` route, preserve code case, and activate the invited
-member with the Company-selected role. Legacy join codes still require approval.
+link to the existing `/join` route, preserve code case, and carry the
+Company-selected role into the pending approval request. All join codes require
+Company approval before the invited member becomes active.
 Join clears the previous session's query cache before redirecting to `/`.
 `scripts/member-invite-ui-check.tsx` covers Settings permissions/role selection,
 registration submission, cache clearing, and role-based dashboard navigation with

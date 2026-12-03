@@ -614,12 +614,13 @@ The exact ten-character code stores its role prefix and random suffix in the
 existing `Organization.inviteCode` field; no schema change is needed. Prefix
 tampering fails the exact lookup. Generation replaces the organization's prior
 invite. Internal codes expire in seven days and are consumed once under an
-organization row lock. Code consumption, user creation and ACTIVE membership
-creation commit together. The client cannot select a different organization/role.
-`POST /api/auth/join` returns the membership status/role and existing auth cookies.
-Unprefixed legacy codes keep PENDING approval behavior, and no-role generation
-keeps the existing Distributor invitation flow. Internal codes cannot register
-a Distributor. Codes remain absent from `/api/auth/me` and routine responses.
+organization row lock. Code consumption and user creation commit together with
+a PENDING membership carrying the requested role. The client cannot select a
+different organization/role.
+`POST /api/auth/join` returns the pending membership status/role and existing auth cookies.
+All join codes require Company approval; approval is the transition to ACTIVE.
+Internal codes cannot register a Distributor. Codes remain absent from
+`/api/auth/me` and routine responses.
 159 isolated auth/invitation checks passed, including existing Distributor/Partner
 flows, concurrent consumption and older-schema compatibility. No remote accounts
 or emails were created for these tests. Prisma schema fields were not edited.

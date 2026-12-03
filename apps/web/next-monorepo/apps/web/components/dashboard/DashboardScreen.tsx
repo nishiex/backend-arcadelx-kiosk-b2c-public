@@ -59,20 +59,29 @@ export default function DashboardScreen() {
             </div>
           )}
 
-          <StatGrid />
-
-          {/* Revenue trend is role-gated, so unauthorized roles issue no request. */}
-          {canViewRevenue && <RevenueTrendChart />}
-
-          <div ref={gridRef} className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-            <div data-reveal className="min-w-0">
-              <InventoryBreakdown />
+          {!isLoading && me?.membership?.status === "PENDING" ? (
+            <div className="flex items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm text-amber-700 dark:text-amber-400">
+              <AlertCircle size={20} />
+              <span>Your membership request is pending approval from a Company Owner or Admin. You will get dashboard access after it is approved.</span>
             </div>
-            <div data-reveal className="min-w-0">
-              <RecentKiosks />
-            </div>
-          </div>
-          <MachineActivityLog />
+          ) : (
+            <>
+              <StatGrid />
+
+              {/* Revenue trend is role-gated, so unauthorized roles issue no request. */}
+              {canViewRevenue && <RevenueTrendChart />}
+
+              <div ref={gridRef} className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+                <div data-reveal className="min-w-0">
+                  <InventoryBreakdown />
+                </div>
+                <div data-reveal className="min-w-0">
+                  <RecentKiosks />
+                </div>
+              </div>
+              <MachineActivityLog />
+            </>
+          )}
         </>
       )}
     </div>

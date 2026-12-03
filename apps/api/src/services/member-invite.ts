@@ -5,7 +5,7 @@ const prefixes: Record<MemberRole, string> = { ADMIN: 'A', MANAGER: 'M', STAFF: 
 
 // The role is part of the exact random code stored in Organization.inviteCode.
 // Changing the prefix invalidates the database lookup; client role input is never trusted.
-// Legacy six-character codes retain their pending-approval/distributor semantics.
+// The prefix records the requested role; every member invite still requires approval.
 export function createMemberInvite(role: MemberRole): string {
   return `${prefixes[role]}.${crypto.randomBytes(6).toString('base64url')}`;
 }

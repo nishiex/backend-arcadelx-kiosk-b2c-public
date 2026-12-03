@@ -272,8 +272,10 @@ export const joinOrganization = asyncHandler(
         },
       });
 
+      // Every join must be approved by a Company Owner/Admin. A role-prefixed
+      // invite carries the requested role, but it does not grant access before approval.
       await tx.membership.create({
-        data: { userId: newUser.id, organizationId: org.id, status: role ? "ACTIVE" : "PENDING", role },
+        data: { userId: newUser.id, organizationId: org.id, status: "PENDING", role },
       });
 
       if (role) {
@@ -306,9 +308,9 @@ export const joinOrganization = asyncHandler(
           { user: { id: user.id, email: user.email }, membership: {
             organizationId: org.id,
             role: memberInviteRole(validatedData.inviteCode),
-            status: memberInviteRole(validatedData.inviteCode) ? 'ACTIVE' : 'PENDING',
+            status: 'PENDING',
           } },
-          memberInviteRole(validatedData.inviteCode) ? "Account created. Company dashboard access enabled." : "Successfully joined organization. Pending approval.",
+          "Account created. Pending Company approval.",
         ),
       );
   },

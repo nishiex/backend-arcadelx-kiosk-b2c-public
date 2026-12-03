@@ -173,7 +173,10 @@ export default function UsersScreen() {
         ) : (
           <ul className="divide-y divide-border/60">
             {pending.map((req) => {
-              const selectedRole = approveRole[req.id] ?? "STAFF"
+              const requestedRole = MANAGEABLE_ROLES.includes(req.role as ManageableRole)
+                ? req.role as ManageableRole
+                : "STAFF"
+              const selectedRole = approveRole[req.id] ?? requestedRole
               const chosen = allowedRoles.includes(selectedRole) ? selectedRole : "STAFF"
               return (
                 <li key={req.id} className="flex flex-wrap items-center gap-3 px-4 py-3">

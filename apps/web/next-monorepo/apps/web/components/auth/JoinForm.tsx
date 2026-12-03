@@ -57,7 +57,7 @@ export default function JoinForm() {
       // Registration replaces the browser session; discard the previous user's data.
       await queryClient.cancelQueries()
       queryClient.clear()
-      toast.success(json?.data?.membership?.status === "ACTIVE" ? "Account created — Company dashboard access enabled" : "Account created — pending approval")
+      toast.success("Account created — pending Company approval")
       router.replace("/")
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Sign up failed")

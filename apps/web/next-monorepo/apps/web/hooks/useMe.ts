@@ -80,9 +80,10 @@ export function useMe(): Permissions {
   const isIpParty = orgType === "IP_PARTY"
 
   const isCompany = orgType === "COMPANY"
-  const isMasterAdmin = isCompany && role === "OWNER"
+  const isActiveMember = !isError && me?.membership?.status === "ACTIVE"
+  const isMasterAdmin = isActiveMember && isCompany && role === "OWNER"
   const isDistributor = orgType === "DISTRIBUTOR"
-  const canTransact = isCompany || isDistributor
+  const canTransact = isActiveMember && (isCompany || isDistributor)
   const isOwnerOrAdmin = role === "OWNER" || role === "ADMIN"
   // A Partner placed directly under the Company works with the Company; one under a
   // Distributor reports to that Distributor, so it must not see the request action.
@@ -93,7 +94,7 @@ export function useMe(): Permissions {
   const permissions = me?.permissions ?? []
   const permSet = new Set(permissions)
   const can = (module: PermissionModule, action: PermissionAction): boolean =>
-    role === "OWNER" || permSet.has(`${module}:${action}`)
+    isActiveMember && (role === "OWNER" || permSet.has(`${module}:${action}`))
 
   return {
     me,
@@ -107,12 +108,12 @@ export function useMe(): Permissions {
     canViewAnalytics,
     isDistributor,
     canTransact,
-    canManageMembers: isCompany && isOwnerOrAdmin,
-    canManageRoles: isCompany && isOwnerOrAdmin,
+    canManageMembers: isActiveMember && isCompany && isOwnerOrAdmin,
+    canManageRoles: isActiveMember && isCompany && isOwnerOrAdmin,
     canManageNetwork: canTransact && isOwnerOrAdmin,
     canManageAgreements: canTransact && role === "OWNER",
     /** Only a company admin/super-admin (OWNER/ADMIN) may add distributors. */
-    canManageDistributors: isCompany && isOwnerOrAdmin,
+    canManageDistributors: isActiveMember && isCompany && isOwnerOrAdmin,
     canViewPartners: !isError && me?.membership?.status === "ACTIVE" &&
       ((isCompany && isMasterAdmin) || (isDistributor && (isOwnerOrAdmin || role === "MANAGER"))),
     canRegisterPartners: !isError && me?.membership?.status === "ACTIVE" && ((isCompany && isMasterAdmin) || (isDistributor && isOwnerOrAdmin)),

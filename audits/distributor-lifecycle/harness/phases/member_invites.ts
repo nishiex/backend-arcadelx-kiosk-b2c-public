@@ -25,7 +25,7 @@ export async function run(c: any) {
     const organizationsBefore = await prisma.organization.count();
     const joined = await http('member-invite-register-' + role, null, 'POST', '/api/auth/join', { ...input, role: 'OWNER', organizationId: distributor.orgId }, 201);
     assert.equal(joined.data.data.membership.role, role, 'Only Company-selected role is assigned');
-    assert.equal(joined.data.data.membership.status, 'ACTIVE');
+    assert.equal(joined.data.data.membership.status, 'PENDING');
     assert.equal(joined.data.data.membership.organizationId, owner.orgId, 'Company comes from stored invite');
     assert.equal(await prisma.organization.count(), organizationsBefore);
     const user = await prisma.user.findUniqueOrThrow({ where: { email: input.email }, include: { membership: true } });
@@ -34,10 +34,10 @@ export async function run(c: any) {
     const actor = await c.login('member-invite-new-' + role, input.email);
     const me = await http('member-invite-dashboard-identity-' + role, actor, 'GET', '/api/auth/me', undefined, 200);
     assert.equal(me.data.data.user.membership.organization.type, 'COMPANY');
-    assert.equal(me.data.data.user.membership.status, 'ACTIVE');
+    assert.equal(me.data.data.user.membership.status, 'PENDING');
     assert.ok(!JSON.stringify(me.data).includes('inviteCode'));
-    await http('member-invite-dashboard-read-' + role, actor, 'GET', '/api/kiosks/summary', undefined, 200);
-    await http('member-invite-role-gate-' + role, actor, 'GET', '/api/members/requests', undefined, role === 'ADMIN' ? 200 : 403);
+    await http('member-invite-dashboard-read-' + role, actor, 'GET', '/api/kiosks/summary', undefined, 403);
+    await http('member-invite-role-gate-' + role, actor, 'GET', '/api/members/requests', undefined, 403);
     await http('member-invite-reuse-denied-' + role, null, 'POST', '/api/auth/join', registration(code), 404);
     check('member-invite-complete-' + role, true);
   }
